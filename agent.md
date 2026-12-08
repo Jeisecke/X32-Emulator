@@ -15,20 +15,20 @@ X32-Emulator/
     │   ├── Cargo.toml
     │   └── src/
     │       ├── lib.rs          # ConsoleState, ConsoleCommand, SelectedStrip, Unit-Tests
-    │       ├── channel.rs      # X32 Fader-Taper, InputChannel (32), AuxChannel (8), FxReturn (4), EQ/Gate/Dyn
+    │       ├── channel.rs      # X32 Fader-Taper, InputChannel (32), AuxChannel (8), FxReturn (4), EQ/Gate/Dyn (inkl. 0-40 dB Soft-Knee-Transfer)
     │       ├── bus.rs          # MixBus (16), MatrixBus (6), MainBus (LR + M/C), DcaGroup (8), MuteGroup (6)
-    │       ├── fx.rs           # FxRack (8 Slots), FxType, ISO_31_BANDS_HZ
-    │       ├── routing.rs      # InputBlockSource (8er-Blöcke), OutputAssignment (Out 1-16), MonitorConfig/Osc
+    │       ├── fx.rs           # FxRack (8 Slots), FxCategory, 33 FxType-Varianten (32 FX + Bypass), ISO_31_BANDS_HZ
+    │       ├── routing.rs      # InputBlockSource, OutputBlockSource, XlrOutBlockSource, Out 1-16, P16, AES50, Monitor/Osc
     │       ├── patchbay.rs     # JackId, Cable, CableKind, MicType, PatchbayState, ListenPoint
     │       ├── scene.rs        # Scene, ShowFile (JSON), ChannelPreset, initialize_console()
-    │       └── meters.rs       # MeterSnapshot (Peak/GR-Pegel & 31-Band RTA)
+    │       └── meters.rs       # MeterSnapshot (Peak/GR-Pegel, Live-FX-I/O & GR-Meter, 31-Band RTA)
     ├── x32-dsp/                # Lock-free 48 kHz Echtzeit-DSP-Engine
     │   ├── Cargo.toml
     │   └── src/
-    │       ├── lib.rs          # Re-Exports & DSP-Signalfluss-/Null-/EQ-/FX-Integrationstests
-    │       ├── biquad.rs       # RBJ Biquad Filter + analytische magnitude_db_at()-Kurvenberechnung
-    │       ├── dynamics.rs     # GateProcessor (Gate/Exp/Ducker) & CompressorProcessor (Peak/RMS, Soft Knee)
-    │       ├── fx_dsp.rs       # ReverbProcessor, StereoDelayProcessor, ChorusProcessor, DualGeq31Processor, Limiter
+    │       ├── lib.rs          # Re-Exports & DSP-Signalfluss-/Null-/EQ-/Dynamics-/FX-Integrationstests
+    │       ├── biquad.rs       # RBJ Biquad + Sidechain-Key-Filter (LC6/12, HC6/12, BP Q1..10) + magnitude_db_at()
+    │       ├── dynamics.rs     # GateProcessor (Gate/Exp/Ducker + Hold) & CompressorProcessor (0-40 dB Soft Knee, LOG/LIN, Auto-Gain)
+    │       ├── fx_dsp.rs       # 32 X32-Effektalgorithmen (Reverbs, Delays+Chamber, Rotary/MoodFilter, 1176/LA-2A/670/Combinator, GEQ/TruEQ/XTEC, Enhancer)
     │       ├── rta.rs          # 2048-Punkt Hann-FFT 31-Band ISO Real-Time Analyzer (rustfft)
     │       └── engine.rs       # DspEngine (128-Sample-Blöcke, Patchbay/+48V, Routing, Channel/Bus/FX/PA/Solo)
     ├── x32-audio/              # Multitrack-Decoder, Transport & Audio-Backend
@@ -50,16 +50,18 @@ X32-Emulator/
             ├── app.rs          # X32EmulatorApp (Top-Bar, Hörpunkt, Audio/DSP-Sync, Show Save/Load)
             ├── widgets/
             │   ├── mod.rs
-            │   ├── fader.rs    # 100mm Motorfader mit Lerp-Animation & Doppelklick-Unity
-            │   ├── knob.rs     # Dreh-Encoder mit 13-LED-Kranz
+            │   ├── fader.rs    # 100mm Motorfader (responsiv) mit Lerp-Animation & Doppelklick-Unity
+            │   ├── knob.rs     # LED-Kranz-Encoder (`rotary_knob`, `discrete_knob`) & X32-Edit Regler (`x32_dial`, `x32_mini_fader`, `x32_geq_fader`, `x32_compact_bar`)
             │   ├── led_button.rs # Hinterleuchtete X32-Taster (inkl. Blinken)
             │   ├── meter.rs    # Segmentierte LED-Pegel- & Gain-Reduction-Meter
             │   └── scribble.rs # Farbige X32-LCD-Scribble-Strips
             └── views/
                 ├── mod.rs
-                ├── console.rs    # X32 Compact Oberfläche (Channel Strip, Layer, 17 Fader, Mute Groups)
-                ├── tft_screen.rs # 7" TFT-Display (HOME/EQ+RTA, METERS, ROUTING, EFFECTS, LIBRARY, SETUP, SCENES)
-                ├── patchbay.rs   # Virtuelle Rückseite & Bühne mit Bezier-Kabel-Patching
+                ├── console.rs    # Hart-partitionierte X32 Compact Oberfläche (durchgängige VIEW-Taster, 8 FX-Return L/R Fader, Sends on Fader)
+                ├── fx_help.rs    # Ausführliche deutsche FX-Guides (FxGuide für Browser) & Hover-Erklärungen für alle 32 FX, Regler & 31 GEQ-Bänder
+                ├── fx_rack.rs    # Skeuomorphe 19"-Effects-Rack-Ansicht (2x4 Rack, Such-Browser, 1-reihiger 31-Band GEQ/TruEQ, Live-Visualisierer)
+                ├── tft_screen.rs # X32 Firmware 4.x 7" TFT-Display (240pt Farbcodierter EQ + RTA-Spektrum, Comp/Gate+Sidechain, 8-Tab Routing)
+                ├── patchbay.rs   # Exakt ausgerichtetes Raster-Patchbay + Kompakte Patch-Matrix ohne Überlauf
                 ├── transport.rs  # Multitrack-Datei-/Ordner-Loader & Transportleiste
                 └── tutor.rs      # Dockbare Lernmodus-Seitenleiste
 ```

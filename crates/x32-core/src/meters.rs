@@ -43,6 +43,15 @@ pub struct MeterSnapshot {
 
     /// 31-band ISO Real-Time Analyzer spectrum in dBFS (-90..0)
     pub rta_bins_db: [f32; 31],
+
+    /// Live FX Rack Slot 1-8 stereo input levels in dBFS
+    pub fx_in_db: [[f32; 2]; 8],
+    /// Live FX Rack Slot 1-8 stereo output levels in dBFS
+    pub fx_out_db: [[f32; 2]; 8],
+    /// Live FX Rack Slot 1-8 gain reduction in dB
+    pub fx_gr_db: [f32; 8],
+    /// Live Combinator 5-band gain reduction per FX slot in dB
+    pub fx_band_gr_db: [[f32; 5]; 8],
 }
 
 impl Default for MeterSnapshot {
@@ -66,6 +75,10 @@ impl Default for MeterSnapshot {
             wedge_db: [-120.0; 4],
             stage_stem_db: [-120.0; 32],
             rta_bins_db: [-90.0; 31],
+            fx_in_db: [[-120.0; 2]; 8],
+            fx_out_db: [[-120.0; 2]; 8],
+            fx_gr_db: [0.0; 8],
+            fx_band_gr_db: [[0.0; 5]; 8],
         }
     }
 }

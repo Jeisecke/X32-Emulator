@@ -15,7 +15,7 @@ use crate::views::{
     transport::{render_transport_view, TransportUiState},
     tutor::render_tutor_panel,
 };
-use crate::widgets::{led_button, LedColor};
+use crate::widgets::{led_button, x32_compact_bar, LedColor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MainTab {
@@ -73,7 +73,7 @@ impl X32EmulatorApp {
             audio_backend,
             audio_warning,
             active_tab: MainTab::Console,
-            tutor_open: true,
+            tutor_open: false,
             console_ui: ConsoleUiState::default(),
             patchbay_ui: PatchbayUiState::default(),
             transport_ui: TransportUiState::default(),
@@ -241,13 +241,19 @@ impl eframe::App for X32EmulatorApp {
                     self.sync_patchbay();
                 }
 
-                ui.label("Abhör-Vol:");
-                if ui
-                    .add(
-                        egui::Slider::new(&mut self.master_output_gain, 0.0..=1.5)
-                            .show_value(false),
-                    )
-                    .changed()
+                if x32_compact_bar(
+                    ui,
+                    "Abhör",
+                    &mut self.master_output_gain,
+                    0.0,
+                    1.5,
+                    1.0,
+                    "%",
+                    Color32::from_rgb(80, 185, 250),
+                    false,
+                    96.0,
+                )
+                .changed()
                 {
                     let _ = self
                         .cmd_tx

@@ -275,4 +275,245 @@ mod tests {
         assert!(rms(&l[2000..4000]) > 1e-4 && rms(&r[2000..4000]) > 1e-4);
         let _ = db_to_fader(0.0);
     }
+
+    #[test]
+    fn subgroup_sends_at_unity_when_on_and_silent_when_off() {
+        let mut console = ConsoleState::default();
+        console.channels[0].fader = 0.75; // 0 dB
+        console.channels[0].main_st = false; // Listen only via Subgroup 9!
+        // Bus 9 (index 8) defaults to SubGroup with on=false
+        assert!(!console.channels[0].sends[8].on);
+        console.channels[0].sends[8].level = 0.0; // Even if level is 0.0, SubGroup uses Unity when on!
+        console.mix_buses[8].main_st = true;
+        console.mix_buses[8].fader = 0.75;
+
+        let patchbay = PatchbayState::default();
+        let (_cmd_tx, cmd_rx) = bounded(16);
+        let (m_tx, _m_rx) = bounded(16);
+        let mut engine_off = DspEngine::new(console.clone(), patchbay.clone(), cmd_rx, m_tx);
+        let mut prov = SineProvider::new(440.0, 0.4, 1);
+        let (l_off, _) = run_blocks(&mut engine_off, &mut prov, 8);
+        assert!(rms(&l_off) < 1e-5, "Unassigned subgroup must be silent");
+
+        console.channels[0].sends[8].on = true;
+        let (_cmd_tx2, cmd_rx2) = bounded(16);
+        let (m_tx2, _m_rx2) = bounded(16);
+        let mut engine_on = DspEngine::new(console, patchbay, cmd_rx2, m_tx2);
+        let (l_on, _) = run_blocks(&mut engine_on, &mut prov, 8);
+        assert!(rms(&l_on) > 0.1, "Assigned subgroup must pass at Unity even if send.level == 0.0");
+    }
+
+    #[test]
+    fn fx_bus_master_fader_and_mute_control_reverb_input() {
+        let mut console = ConsoleState::default();
+        console.channels[0].fader = 0.75;
+        console.channels[0].main_st = false;
+        console.channels[0].sends[12].level = 0.75; // Bus 13 (defaults to on=true, PostFader)
+        console.fx_returns[0].fader = 0.75;
+        // Mute Bus 13 master -> FX 1 Reverb input must be silenced!
+        console.mix_buses[12].mute = true;
+
+        let patchbay = PatchbayState::default();
+        let (_cmd_tx, cmd_rx) = bounded(16);
+        let (m_tx, _m_rx) = bounded(16);
+        let mut engine = DspEngine::new(console, patchbay, cmd_rx, m_tx);
+        let mut prov = SineProvider::new(1000.0, 0.5, 1);
+        let (l, r) = run_blocks(&mut engine, &mut prov, 20);
+        assert!(
+            rms(&l) < 1e-5 && rms(&r) < 1e-5,
+            "Muting MixBus 13 master must silence FX 1 Reverb"
+        );
+    }
+
+    #[test]
+    fn stereo_linked_mix_bus_pans_left_and_right() {
+        let mut console = ConsoleState::default();
+        console.set_bus_pair_link(0, true); // Link Bus 1 & 2
+        console.channels[0].fader = 0.75;
+        console.channels[0].sends[0].on = true;
+        console.channels[0].sends[0].level = 0.75;
+        console.channels[0].sends[0].pan = -1.0; // Hard left into Bus 1/2!
+        console.routing.outputs[0].source = OutputSource::MixBus(0);
+        console.routing.outputs[1].source = OutputSource::MixBus(1);
+
+        let mut patchbay = PatchbayState::default();
+        patchbay.listen_point = ListenPoint::StageWedge(0); // Wedge 1 = Bus 1 (Left)
+
+        let (_cmd_tx, cmd_rx) = bounded(16);
+        let (m_tx, _m_rx) = bounded(16);
+        let mut engine_l = DspEngine::new(console.clone(), patchbay.clone(), cmd_rx, m_tx);
+        let mut prov = SineProvider::new(500.0, 0.4, 1);
+        let (w1, _) = run_blocks(&mut engine_l, &mut prov, 8);
+        assert!(rms(&w1) > 0.1, "Left bus (Bus 1) must have full signal when pan = -1.0");
+
+        patchbay.listen_point = ListenPoint::StageWedge(1); // Wedge 2 = Bus 2 (Right)
+        let (_cmd_tx2, cmd_rx2) = bounded(16);
+        let (m_tx2, _m_rx2) = bounded(16);
+        let mut engine_r = DspEngine::new(console, patchbay, cmd_rx2, m_tx2);
+        let (w2, _) = run_blocks(&mut engine_r, &mut prov, 8);
+        assert!(rms(&w2) < 1e-4, "Right bus (Bus 2) must be silent when pan = -1.0");
+    }
+
+    #[test]
+    fn aux_channel_sends_to_mix_bus() {
+        let mut console = ConsoleState::default();
+        console.routing.aux_in_remap = x32_core::AuxInRemap::Local1_2;
+        console.aux_channels[0].fader = 0.75;
+        console.aux_channels[0].main_st = false;
+        console.aux_channels[0].sends[0].on = true;
+        console.aux_channels[0].sends[0].level = 0.75;
+
+        let mut patchbay = PatchbayState::default();
+        patchbay.listen_point = ListenPoint::StageWedge(0);
+
+        let (_cmd_tx, cmd_rx) = bounded(16);
+        let (m_tx, _m_rx) = bounded(16);
+        let mut engine = DspEngine::new(console, patchbay, cmd_rx, m_tx);
+        let mut prov = SineProvider::new(660.0, 0.4, 1);
+        let (w1, _) = run_blocks(&mut engine, &mut prov, 8);
+        assert!(rms(&w1) > 0.1, "Aux 1 send to MixBus 1 must output on Wedge 1");
+    }
+
+    #[test]
+    fn all_33_fx_types_process_cleanly_and_meter_gr() {
+        use std::f32::consts::PI;
+        use x32_core::FxSlot;
+
+        for fx_type in FxType::ALL {
+            let mut slot = FxSlot::default_for_slot(0);
+            slot.fx_type = fx_type;
+            slot.dyn_threshold_db = -18.0;
+            slot.dyn_ratio = 8.0;
+            slot.dly_time_l_ms = 10.0;
+            slot.dly_time_r_ms = 12.0;
+
+            let mut proc_fx = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+            let mut max_out = 0.0_f32;
+            let mut max_gr = 0.0_f32;
+            let mut max_band_gr = 0.0_f32;
+
+            for i in 0..4096 {
+                // Multi-frequency test signal (100 Hz + 6 kHz) for sub, deesser, combinator, reverb tails, etc.
+                let t = i as f32 / SAMPLE_RATE;
+                let sig = if i < 2800 {
+                    0.5 * (2.0 * PI * 100.0 * t).sin() + 0.35 * (2.0 * PI * 6000.0 * t).sin()
+                } else {
+                    0.0
+                };
+                let (ol, or) = proc_fx.process_stereo(sig, sig * 0.9, &slot, SAMPLE_RATE);
+                assert!(
+                    ol.is_finite() && or.is_finite(),
+                    "Non-finite output for {:?} at sample {i}",
+                    fx_type
+                );
+                max_out = max_out.max(ol.abs()).max(or.abs());
+                max_gr = max_gr.max(proc_fx.last_gr_db);
+                for b in 0..5 {
+                    max_band_gr = max_band_gr.max(proc_fx.last_band_gr_db[b]);
+                }
+            }
+
+            assert!(
+                max_out > 1e-4,
+                "FX {:?} produced silent output (max_out={max_out})",
+                fx_type
+            );
+            if matches!(
+                fx_type,
+                FxType::UltimoComp
+                    | FxType::LeisureComp
+                    | FxType::FairComp
+                    | FxType::Combinator
+                    | FxType::PrecisionLimiter
+                    | FxType::DeEsser
+            ) {
+                assert!(
+                    max_gr > 0.1,
+                    "Dynamics FX {:?} must produce positive gain reduction (got {max_gr})",
+                    fx_type
+                );
+            }
+            if fx_type == FxType::Combinator {
+                assert!(
+                    max_band_gr > 0.1,
+                    "Combinator must report per-band gain reduction"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compressor_wide_soft_knee_and_limiter_ratio() {
+        use crate::dynamics::CompressorProcessor;
+        use x32_core::DynamicsConfig;
+
+        let mut cfg = DynamicsConfig {
+            on: true,
+            threshold_db: -20.0,
+            ratio: 4.0,
+            knee: 5.0,
+            attack_ms: 0.0,
+            hold_ms: 10.0,
+            release_ms: 100.0,
+            ..Default::default()
+        };
+        assert!((cfg.knee_width_db() - 40.0).abs() < 1e-4);
+
+        // At threshold - 10 dB (-30 dBFS): Knee=0 gives 0 dB GR, Knee=5 gives smooth soft-knee GR > 0.5 dB
+        let test_level = -30.0;
+        let gr_soft = cfg.transfer_gr_db(test_level);
+        cfg.knee = 0.0;
+        let gr_hard = cfg.transfer_gr_db(test_level);
+        assert!(gr_hard.abs() < 1e-5, "Hard knee must not compress below threshold, got {gr_hard}");
+        assert!(gr_soft > 0.5, "Wide Knee=5 (40 dB) must smoothly compress at thr-10dB, got {gr_soft}");
+
+        // Limiter ratio (100:1) clamps loud signal tightly
+        cfg.ratio = 100.0;
+        cfg.threshold_db = -24.0;
+        let mut comp = CompressorProcessor::default();
+        let mut last_gr = 0.0;
+        for i in 0..2000 {
+            let sig = 0.5 * (2.0 * std::f32::consts::PI * 1000.0 * (i as f32 / SAMPLE_RATE)).sin();
+            let (_out, gr) = comp.process(sig, sig, &cfg, SAMPLE_RATE);
+            last_gr = gr;
+        }
+        assert!(last_gr > 15.0, "100:1 Limiter on -6 dBFS peak must attenuate >15 dB, got {last_gr}");
+    }
+
+    #[test]
+    fn sidechain_key_filter_bandpass_rejects_out_of_band() {
+        use crate::dynamics::CompressorProcessor;
+        use x32_core::{DynamicsConfig, KeyFilterType};
+
+        let cfg = DynamicsConfig {
+            on: true,
+            threshold_db: -24.0,
+            ratio: 10.0,
+            knee: 0.0,
+            attack_ms: 0.5,
+            release_ms: 50.0,
+            filter_on: true,
+            filter_type: KeyFilterType::Bp5,
+            filter_freq: 5000.0,
+            ..Default::default()
+        };
+
+        let run_freq = |freq_hz: f32| -> f32 {
+            let mut comp = CompressorProcessor::default();
+            let mut max_gr = 0.0_f32;
+            for i in 0..4000 {
+                let sig = 0.5 * (2.0 * std::f32::consts::PI * freq_hz * (i as f32 / SAMPLE_RATE)).sin();
+                let (_out, gr) = comp.process(sig, sig, &cfg, SAMPLE_RATE);
+                if i > 1000 {
+                    max_gr = max_gr.max(gr);
+                }
+            }
+            max_gr
+        };
+
+        let gr_5khz = run_freq(5000.0);
+        let gr_100hz = run_freq(100.0);
+        assert!(gr_5khz > 6.0, "5 kHz in-band key must trigger >6 dB GR, got {gr_5khz}");
+        assert!(gr_100hz < 0.5, "100 Hz out-of-band key must be rejected (<0.5 dB GR), got {gr_100hz}");
+    }
 }

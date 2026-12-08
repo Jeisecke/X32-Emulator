@@ -11,7 +11,7 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Behringer X32 Compact Emulator (v0.1.0)")
             .with_inner_size([1560.0, 920.0])
-            .with_min_inner_size([1100.0, 700.0]),
+            .with_min_inner_size([720.0, 480.0]),
         ..Default::default()
     };
 

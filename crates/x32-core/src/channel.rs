@@ -204,6 +204,109 @@ impl GateMode {
     }
 }
 
+/// Dynamics / Gate sidechain filter shape (authentic X32 Key Filter options).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KeyFilterType {
+    Lc6,
+    Lc12,
+    Hc6,
+    Hc12,
+    Bp1,
+    Bp2,
+    Bp3,
+    Bp5,
+    Bp10,
+}
+
+impl KeyFilterType {
+    pub const ALL: [Self; 9] = [
+        Self::Lc6,
+        Self::Lc12,
+        Self::Hc6,
+        Self::Hc12,
+        Self::Bp1,
+        Self::Bp2,
+        Self::Bp3,
+        Self::Bp5,
+        Self::Bp10,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Lc6 => "LC6",
+            Self::Lc12 => "LC12",
+            Self::Hc6 => "HC6",
+            Self::Hc12 => "HC12",
+            Self::Bp1 => "1.0",
+            Self::Bp2 => "2.0",
+            Self::Bp3 => "3.0",
+            Self::Bp5 => "5.0",
+            Self::Bp10 => "10.0",
+        }
+    }
+}
+
+/// Sidechain key source for Gate and Compressor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KeySource {
+    SelfCh,
+    Input(usize),
+    MixBus(usize),
+}
+
+impl KeySource {
+    pub fn label(self) -> String {
+        match self {
+            Self::SelfCh => "Self".to_string(),
+            Self::Input(i) => format!("Ch {:02}", i + 1),
+            Self::MixBus(b) => format!("Bus {:02}", b + 1),
+        }
+    }
+
+    pub fn all_options() -> Vec<Self> {
+        let mut v = vec![Self::SelfCh];
+        for i in 0..32 {
+            v.push(Self::Input(i));
+        }
+        for b in 0..16 {
+            v.push(Self::MixBus(b));
+        }
+        v
+    }
+}
+
+/// Dynamics envelope curve mode (X32 LIN / LOG).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EnvMode {
+    Lin,
+    Log,
+}
+
+impl EnvMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Lin => "LIN",
+            Self::Log => "LOG",
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_key_source() -> KeySource {
+    KeySource::SelfCh
+}
+fn default_key_filter_type() -> KeyFilterType {
+    KeyFilterType::Bp3
+}
+fn default_filter_freq() -> f32 {
+    1000.0
+}
+fn default_env_mode() -> EnvMode {
+    EnvMode::Log
+}
+
 /// Channel Noise Gate configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GateConfig {
@@ -221,8 +324,17 @@ pub struct GateConfig {
     pub release_ms: f32,
     /// Sidechain filter enabled
     pub filter_on: bool,
+    /// Sidechain filter shape
+    #[serde(default = "default_key_filter_type")]
+    pub filter_type: KeyFilterType,
     /// Sidechain center frequency (`20.0 ..= 20000.0`)
     pub filter_freq: f32,
+    /// Sidechain Key Source
+    #[serde(default = "default_key_source")]
+    pub key_source: KeySource,
+    /// Solo the sidechain key filter
+    #[serde(default)]
+    pub key_solo: bool,
 }
 
 impl Default for GateConfig {
@@ -236,7 +348,10 @@ impl Default for GateConfig {
             hold_ms: 50.0,
             release_ms: 150.0,
             filter_on: false,
+            filter_type: KeyFilterType::Bp3,
             filter_freq: 1000.0,
+            key_source: KeySource::SelfCh,
+            key_solo: false,
         }
     }
 }
@@ -261,14 +376,19 @@ pub struct DynamicsConfig {
     pub on: bool,
     pub mode: DynMode,
     pub det_mode: DetMode,
+    #[serde(default = "default_env_mode")]
+    pub env_mode: EnvMode,
     /// Threshold in dB (`-60.0 ..= 0.0`)
     pub threshold_db: f32,
     /// Ratio (`1.0 ..= 100.0`, >= 50 acts as Limiter)
     pub ratio: f32,
-    /// Soft knee (`0.0 ..= 5.0`)
+    /// Soft knee (`0.0 ..= 5.0`, mapped to `0..40 dB` transition width)
     pub knee: f32,
     /// Makeup gain in dB (`0.0 ..= 24.0`)
     pub makeup_db: f32,
+    /// Auto makeup gain toggle
+    #[serde(default)]
+    pub auto_gain: bool,
     /// Attack in ms (`0.0 ..= 120.0`)
     pub attack_ms: f32,
     /// Hold in ms (`0.02 ..= 2000.0`)
@@ -277,6 +397,24 @@ pub struct DynamicsConfig {
     pub release_ms: f32,
     /// Parallel wet mix in percent (`0.0 ..= 100.0`)
     pub mix_pct: f32,
+    /// Signal chain placement (`false` = Pre-EQ, `true` = Post-EQ)
+    #[serde(default = "default_true")]
+    pub post_eq: bool,
+    /// Sidechain Key Source
+    #[serde(default = "default_key_source")]
+    pub key_source: KeySource,
+    /// Sidechain filter enabled
+    #[serde(default)]
+    pub filter_on: bool,
+    /// Sidechain filter shape
+    #[serde(default = "default_key_filter_type")]
+    pub filter_type: KeyFilterType,
+    /// Sidechain center frequency (`20.0 ..= 20000.0`)
+    #[serde(default = "default_filter_freq")]
+    pub filter_freq: f32,
+    /// Solo the sidechain key filter
+    #[serde(default)]
+    pub key_solo: bool,
 }
 
 impl Default for DynamicsConfig {
@@ -285,14 +423,106 @@ impl Default for DynamicsConfig {
             on: false,
             mode: DynMode::Comp,
             det_mode: DetMode::Peak,
+            env_mode: EnvMode::Log,
             threshold_db: -18.0,
             ratio: 3.0,
             knee: 2.0,
             makeup_db: 0.0,
+            auto_gain: false,
             attack_ms: 10.0,
             hold_ms: 10.0,
             release_ms: 120.0,
             mix_pct: 100.0,
+            post_eq: true,
+            key_source: KeySource::SelfCh,
+            filter_on: false,
+            filter_type: KeyFilterType::Bp3,
+            filter_freq: 1000.0,
+            key_solo: false,
+        }
+    }
+}
+
+impl DynamicsConfig {
+    /// Authentic Behringer X32 discrete compressor ratio options (12 steps; `100.0` = Limiter).
+    pub const X32_RATIOS: [f32; 12] = [
+        1.1, 1.3, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 7.0, 10.0, 20.0, 100.0,
+    ];
+
+    /// Total soft-knee transition width in dB (`0..40 dB` across X32 Knee `0..5`).
+    #[inline]
+    pub fn knee_width_db(&self) -> f32 {
+        self.knee.clamp(0.0, 5.0) * 8.0
+    }
+
+    /// Automatic makeup gain in dB when `auto_gain` is enabled in `Comp` mode.
+    #[inline]
+    pub fn auto_gain_db(&self) -> f32 {
+        if self.auto_gain && self.mode == DynMode::Comp {
+            let slope = 1.0 - 1.0 / self.ratio.max(1.0);
+            ((-self.threshold_db) * slope * 0.4).clamp(0.0, 18.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Static gain-reduction transfer curve in dB (>= 0.0) for both `Comp` and `Exp` modes.
+    #[inline]
+    pub fn transfer_gr_db(&self, in_db: f32) -> f32 {
+        let w = self.knee_width_db();
+        let ratio = self.ratio.max(1.0);
+        match self.mode {
+            DynMode::Comp => {
+                let slope = 1.0 - 1.0 / ratio;
+                let over = in_db - self.threshold_db;
+                if w <= 0.05 {
+                    if over > 0.0 {
+                        over * slope
+                    } else {
+                        0.0
+                    }
+                } else if 2.0 * over <= -w {
+                    0.0
+                } else if 2.0 * over < w {
+                    let x = over + w * 0.5;
+                    slope * (x * x) / (2.0 * w)
+                } else {
+                    over * slope
+                }
+            }
+            DynMode::Exp => {
+                let exp_slope = (ratio - 1.0).min(10.0);
+                let under = self.threshold_db - in_db;
+                let gr = if w <= 0.05 {
+                    if under > 0.0 {
+                        under * exp_slope
+                    } else {
+                        0.0
+                    }
+                } else if 2.0 * under <= -w {
+                    0.0
+                } else if 2.0 * under < w {
+                    let x = under + w * 0.5;
+                    exp_slope * (x * x) / (2.0 * w)
+                } else {
+                    under * exp_slope
+                };
+                gr.min(40.0)
+            }
+        }
+    }
+
+    /// Static output level in dB including makeup gain, auto-gain, and parallel wet/dry mix.
+    #[inline]
+    pub fn transfer_out_db(&self, in_db: f32) -> f32 {
+        let wet_db = in_db - self.transfer_gr_db(in_db) + self.makeup_db + self.auto_gain_db();
+        let mix = (self.mix_pct * 0.01).clamp(0.0, 1.0);
+        if mix >= 0.999 {
+            wet_db
+        } else if mix <= 0.001 {
+            in_db
+        } else {
+            linear_to_db((1.0 - mix) * db_to_linear(in_db) + mix * db_to_linear(wet_db))
         }
     }
 }
@@ -495,18 +725,30 @@ pub struct BusSend {
 
 impl BusSend {
     pub fn default_for_bus(bus_idx: usize) -> Self {
-        let tap = if bus_idx < 8 {
-            SendTapPoint::PreFader
+        if bus_idx < 8 {
+            // Monitor sends 1-8: Pre-Fader, enabled at -inf dB
+            Self {
+                on: true,
+                level: 0.0,
+                pan: 0.0,
+                tap: SendTapPoint::PreFader,
+            }
         } else if bus_idx < 12 {
-            SendTapPoint::SubGroup
+            // Subgroups 9-12: unassigned by default, Unity 0 dB when assigned
+            Self {
+                on: false,
+                level: 0.75,
+                pan: 0.0,
+                tap: SendTapPoint::SubGroup,
+            }
         } else {
-            SendTapPoint::PostFader
-        };
-        Self {
-            on: bus_idx < 12,
-            level: 0.0,
-            pan: 0.0,
-            tap,
+            // FX sends 13-16: Post-Fader, enabled at -inf dB
+            Self {
+                on: true,
+                level: 0.0,
+                pan: 0.0,
+                tap: SendTapPoint::PostFader,
+            }
         }
     }
 }

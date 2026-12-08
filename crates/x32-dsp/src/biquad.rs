@@ -1,6 +1,6 @@
 use std::f32::consts::PI;
 
-use x32_core::{EqBand, EqMode};
+use x32_core::{EqBand, EqMode, KeyFilterType};
 
 /// Direct Form I Biquad filter with analytical frequency-response calculation.
 #[derive(Debug, Clone)]
@@ -20,6 +20,7 @@ pub struct Biquad {
     last_gain_db: f32,
     last_q: f32,
     last_sr: f32,
+    last_key_type: Option<KeyFilterType>,
 }
 
 impl Default for Biquad {
@@ -39,6 +40,7 @@ impl Default for Biquad {
             last_gain_db: 0.0,
             last_q: 1.0,
             last_sr: 48000.0,
+            last_key_type: None,
         }
     }
 }
@@ -64,7 +66,8 @@ impl Biquad {
         q: f32,
         sample_rate: f32,
     ) {
-        if self.last_mode == mode
+        if self.last_key_type.is_none()
+            && self.last_mode == mode
             && (self.last_freq - freq).abs() < 1e-3
             && (self.last_gain_db - gain_db).abs() < 1e-3
             && (self.last_q - q).abs() < 1e-4
@@ -72,6 +75,7 @@ impl Biquad {
         {
             return;
         }
+        self.last_key_type = None;
         self.last_mode = mode;
         self.last_freq = freq;
         self.last_gain_db = gain_db;
@@ -79,6 +83,26 @@ impl Biquad {
         self.last_sr = sample_rate;
 
         let coeffs = compute_rbj_coeffs(mode, freq, gain_db, q, sample_rate);
+        self.b0 = coeffs[0];
+        self.b1 = coeffs[1];
+        self.b2 = coeffs[2];
+        self.a1 = coeffs[3];
+        self.a2 = coeffs[4];
+    }
+
+    /// Recomputes authentic X32 sidechain key filter coefficients (6/12 dB/oct cuts or constant-0dB-peak bandpass).
+    pub fn update_key_filter(&mut self, filter_type: KeyFilterType, freq: f32, sample_rate: f32) {
+        if self.last_key_type == Some(filter_type)
+            && (self.last_freq - freq).abs() < 1e-3
+            && (self.last_sr - sample_rate).abs() < 1e-1
+        {
+            return;
+        }
+        self.last_key_type = Some(filter_type);
+        self.last_freq = freq;
+        self.last_sr = sample_rate;
+
+        let coeffs = compute_key_filter_coeffs(filter_type, freq, sample_rate);
         self.b0 = coeffs[0];
         self.b1 = coeffs[1];
         self.b2 = coeffs[2];
@@ -207,4 +231,52 @@ pub fn compute_rbj_coeffs(
         a1 * inv_a0,
         a2 * inv_a0,
     ]
+}
+
+/// Computes normalized `[b0, b1, b2, a1, a2]` for X32 sidechain key filters.
+pub fn compute_key_filter_coeffs(
+    filter_type: KeyFilterType,
+    freq: f32,
+    sample_rate: f32,
+) -> [f32; 5] {
+    let f = freq.clamp(15.0, sample_rate * 0.46);
+    match filter_type {
+        KeyFilterType::Lc6 => {
+            let k = (PI * f / sample_rate).tan();
+            let norm = 1.0 / (1.0 + k);
+            [norm, -norm, 0.0, (k - 1.0) * norm, 0.0]
+        }
+        KeyFilterType::Lc12 => compute_rbj_coeffs(EqMode::LCut, f, 0.0, 0.70710677, sample_rate),
+        KeyFilterType::Hc6 => {
+            let k = (PI * f / sample_rate).tan();
+            let norm = 1.0 / (1.0 + k);
+            [k * norm, k * norm, 0.0, (k - 1.0) * norm, 0.0]
+        }
+        KeyFilterType::Hc12 => compute_rbj_coeffs(EqMode::HCut, f, 0.0, 0.70710677, sample_rate),
+        KeyFilterType::Bp1
+        | KeyFilterType::Bp2
+        | KeyFilterType::Bp3
+        | KeyFilterType::Bp5
+        | KeyFilterType::Bp10 => {
+            let q = match filter_type {
+                KeyFilterType::Bp1 => 1.0,
+                KeyFilterType::Bp2 => 2.0,
+                KeyFilterType::Bp3 => 3.0,
+                KeyFilterType::Bp5 => 5.0,
+                _ => 10.0,
+            };
+            let w0 = 2.0 * PI * f / sample_rate;
+            let cos_w0 = w0.cos();
+            let alpha = w0.sin() / (2.0 * q);
+            let a0 = 1.0 + alpha;
+            let inv_a0 = 1.0 / a0;
+            [
+                alpha * inv_a0,
+                0.0,
+                -alpha * inv_a0,
+                (-2.0 * cos_w0) * inv_a0,
+                (1.0 - alpha) * inv_a0,
+            ]
+        }
+    }
 }

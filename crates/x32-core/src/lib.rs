@@ -11,18 +11,18 @@ use serde::{Deserialize, Serialize};
 pub use bus::{DcaGroup, MainBus, MatrixBus, MatrixSend, MixBus, MuteGroup};
 pub use channel::{
     db_to_fader, db_to_linear, fader_to_db, fader_to_linear, linear_to_db, AuxChannel, BusSend,
-    DetMode, DynMode, DynamicsConfig, EqBand, EqMode, FxReturnChannel, GateConfig, GateMode,
-    InputChannel, InsertConfig, ParametricEq, PreampConfig, ScribbleColor, ScribbleStrip,
-    SendTapPoint,
+    DetMode, DynMode, DynamicsConfig, EnvMode, EqBand, EqMode, FxReturnChannel, GateConfig,
+    GateMode, InputChannel, InsertConfig, KeyFilterType, KeySource, ParametricEq, PreampConfig,
+    ScribbleColor, ScribbleStrip, SendTapPoint,
 };
-pub use fx::{FxRack, FxSlot, FxSource, FxType, ISO_31_BANDS_HZ};
+pub use fx::{FxCategory, FxRack, FxSlot, FxSource, FxType, ISO_31_BANDS_HZ};
 pub use meters::MeterSnapshot;
 pub use patchbay::{
     Cable, CableColor, CableKind, JackId, ListenPoint, MicType, PatchbayState,
 };
 pub use routing::{
-    AuxInRemap, InputBlockSource, MonitorConfig, OscillatorType, OutputAssignment, OutputSource,
-    OutputTap, RoutingConfig, SoloMode,
+    AuxInRemap, InputBlockSource, MonitorConfig, OscillatorType, OutputAssignment,
+    OutputBlockSource, OutputSource, OutputTap, RoutingConfig, SoloMode, XlrOutBlockSource,
 };
 pub use scene::{initialize_console, ChannelPreset, Scene, ShowFile};
 
@@ -162,6 +162,67 @@ impl ConsoleState {
             self.clear_all_solos();
         }
         self.channels[ch_idx].solo = on;
+    }
+
+    /// Configures global tap point for an odd/even Mix Bus pair `pair_idx` (`0..8`, covering buses `2*p` & `2*p+1`).
+    pub fn set_bus_pair_tap(&mut self, pair_idx: usize, tap: SendTapPoint) {
+        if pair_idx >= 8 {
+            return;
+        }
+        let b0 = pair_idx * 2;
+        let b1 = b0 + 1;
+        let is_sub = tap == SendTapPoint::SubGroup;
+        for ch in &mut self.channels {
+            for b in [b0, b1] {
+                ch.sends[b].tap = tap;
+                ch.sends[b].on = !is_sub;
+                if is_sub {
+                    ch.sends[b].level = 0.75;
+                }
+            }
+        }
+        for aux in &mut self.aux_channels {
+            for b in [b0, b1] {
+                aux.sends[b].tap = tap;
+                aux.sends[b].on = !is_sub;
+                if is_sub {
+                    aux.sends[b].level = 0.75;
+                }
+            }
+        }
+        for fx in &mut self.fx_returns {
+            for b in [b0, b1] {
+                fx.sends[b].tap = tap;
+                fx.sends[b].on = !is_sub;
+                if is_sub {
+                    fx.sends[b].level = 0.75;
+                }
+            }
+        }
+    }
+
+    /// Stereo-links or unlinks an odd/even Mix Bus pair (`0..8`).
+    pub fn set_bus_pair_link(&mut self, pair_idx: usize, linked: bool) {
+        if pair_idx >= 8 {
+            return;
+        }
+        let b0 = pair_idx * 2;
+        let b1 = b0 + 1;
+        self.mix_buses[b0].stereo_link = linked;
+        self.mix_buses[b1].stereo_link = linked;
+        if linked {
+            self.mix_buses[b1].fader = self.mix_buses[b0].fader;
+            self.mix_buses[b1].mute = self.mix_buses[b0].mute;
+            self.mix_buses[b1].main_st = self.mix_buses[b0].main_st;
+            self.mix_buses[b0].pan = -1.0;
+            self.mix_buses[b1].pan = 1.0;
+            // Synchronize tap point across the linked pair (X32 requires matching tap points)
+            let tap = self.channels[0].sends[b0].tap;
+            self.set_bus_pair_tap(pair_idx, tap);
+        } else {
+            self.mix_buses[b0].pan = 0.0;
+            self.mix_buses[b1].pan = 0.0;
+        }
     }
 }
 

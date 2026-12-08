@@ -44,6 +44,8 @@ pub struct MixBus {
     pub pan: f32,
     pub dca_mask: u8,
     pub mute_group_mask: u8,
+    #[serde(default)]
+    pub stereo_link: bool,
 }
 
 impl MixBus {
@@ -70,6 +72,7 @@ impl MixBus {
             pan: 0.0,
             dca_mask: 0,
             mute_group_mask: 0,
+            stereo_link: false,
         }
     }
 }
