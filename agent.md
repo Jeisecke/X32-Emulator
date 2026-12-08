@@ -59,8 +59,9 @@ X32-Emulator/
                 ├── mod.rs
                 ├── console.rs    # Hart-partitionierte X32 Compact Oberfläche (durchgängige VIEW-Taster, 8 FX-Return L/R Fader, Sends on Fader)
                 ├── fx_help.rs    # Ausführliche deutsche FX-Guides (FxGuide für Browser) & Hover-Erklärungen für alle 32 FX, Regler & 31 GEQ-Bänder
-                ├── fx_rack.rs    # Skeuomorphe 19"-Effects-Rack-Ansicht (2x4 Rack, Such-Browser, 1-reihiger 31-Band GEQ/TruEQ, Live-Visualisierer)
-                ├── tft_screen.rs # X32 Firmware 4.x 7" TFT-Display (240pt Farbcodierter EQ + RTA-Spektrum, Comp/Gate+Sidechain, 8-Tab Routing)
+                ├── fx_presets.rs # Werkspresets (Standard/Init + Live-Mixing-Presets) für alle 32 FX-Effekte & Bypass
+                ├── fx_rack.rs    # Skeuomorphe 19"-Effects-Rack-Ansicht (2x4 Rack, Such-Browser, Presets, 1-reihiger 31-Band GEQ/TruEQ, Live-Visualisierer, duplikationsfreie Bottom-Encoder)
+                ├── tft_screen.rs # X32 Firmware 4.x / X32-Edit 4.4 7" TFT-Display (240pt EQ + RTA-Spektrum, gerahmtes Comp/Gate+Sidechain, Channel-Presets, duplikationsfreie Encoder)
                 ├── patchbay.rs   # Exakt ausgerichtetes Raster-Patchbay + Kompakte Patch-Matrix ohne Überlauf
                 ├── transport.rs  # Multitrack-Datei-/Ordner-Loader & Transportleiste
                 └── tutor.rs      # Dockbare Lernmodus-Seitenleiste

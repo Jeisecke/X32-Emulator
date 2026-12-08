@@ -4,10 +4,10 @@ use egui::{
 };
 use x32_core::{
     fader_to_db, AuxInRemap, ChannelPreset, ConsoleState, DetMode, DynMode, DynamicsConfig,
-    EnvMode, EqBand, EqMode, FxCategory, GateMode, InputBlockSource, KeyFilterType, KeySource,
-    MeterSnapshot, OscillatorType, OutputAssignment, OutputBlockSource, OutputSource, OutputTap,
-    Scene, ScribbleColor, SelectedStrip, SendTapPoint, SoloMode, XlrOutBlockSource,
-    ISO_31_BANDS_HZ,
+    EnvMode, EqBand, EqMode, FxCategory, GateConfig, GateMode, InputBlockSource, KeyFilterType,
+    KeySource, MeterSnapshot, OscillatorType, OutputAssignment, OutputBlockSource, OutputSource,
+    OutputTap, ParametricEq, Scene, ScribbleColor, SelectedStrip, SendTapPoint, SoloMode,
+    XlrOutBlockSource, ISO_31_BANDS_HZ,
 };
 use x32_dsp::{biquad::Biquad, SAMPLE_RATE};
 
@@ -122,7 +122,7 @@ pub struct TftUiState {
     pub fx_search_query: String,
     pub fx_category_filter: Option<FxCategory>,
     pub geq_selected_band: usize,
-    pub dyn_encoder_page: usize, // 0 = Page 1, 1 = Page 2
+    pub fx_preset_idx: [usize; 8],
     pub sends_encoder_bank: usize,
     pub scene_name_buf: String,
     pub active_scene_idx: Option<usize>,
@@ -143,7 +143,7 @@ impl Default for TftUiState {
             fx_search_query: String::new(),
             fx_category_filter: None,
             geq_selected_band: 17, // 1 kHz center band
-            dyn_encoder_page: 0,
+            fx_preset_idx: [0; 8],
             sends_encoder_bank: 0,
             scene_name_buf: "Live Set 1".to_string(),
             active_scene_idx: None,
@@ -241,6 +241,7 @@ pub fn render_tft_section(
                             &mut tft.fx_search_query,
                             &mut tft.fx_category_filter,
                             &mut tft.geq_selected_band,
+                            &mut tft.fx_preset_idx,
                             iw - 6.0,
                         );
                     }
@@ -802,137 +803,172 @@ fn render_gate_tab(
         });
 
         ui.vertical(|ui| {
-            ui.horizontal_wrapped(|ui| {
-                if ui.selectable_label(gate.on, "GATE").clicked() {
-                    gate.on = !gate.on;
-                    changed = true;
-                }
-                for mode in GateMode::ALL {
-                    if ui.selectable_label(gate.mode == mode, mode.label()).clicked() {
-                        gate.mode = mode;
-                        changed = true;
+            changed |= render_recessed_block(ui, "GATE / EXPANDER", |ui| {
+                let mut inner_changed = false;
+                ui.horizontal_wrapped(|ui| {
+                    if ui.selectable_label(gate.on, "GATE").clicked() {
+                        gate.on = !gate.on;
+                        inner_changed = true;
                     }
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                changed |= x32_dial(
-                    ui,
-                    "THRESH",
-                    &mut gate.threshold_db,
-                    -80.0,
-                    0.0,
-                    -50.0,
-                    "dB",
-                    Color32::from_rgb(245, 175, 45),
-                    32.0,
-                    false,
-                    false,
-                )
-                .changed();
-                changed |= x32_dial(
-                    ui,
-                    "RANGE",
-                    &mut gate.range_db,
-                    3.0,
-                    60.0,
-                    40.0,
-                    "dB",
-                    Color32::from_rgb(80, 185, 250),
-                    32.0,
-                    false,
-                    false,
-                )
-                .changed();
-                changed |= x32_dial(
-                    ui,
-                    "ATTACK",
-                    &mut gate.attack_ms,
-                    0.0,
-                    120.0,
-                    2.0,
-                    "ms",
-                    Color32::from_rgb(80, 215, 140),
-                    32.0,
-                    false,
-                    false,
-                )
-                .changed();
-                changed |= x32_dial(
-                    ui,
-                    "HOLD",
-                    &mut gate.hold_ms,
-                    0.02,
-                    2000.0,
-                    50.0,
-                    "ms",
-                    Color32::from_rgb(245, 175, 45),
-                    32.0,
-                    true,
-                    false,
-                )
-                .changed();
-                changed |= x32_dial(
-                    ui,
-                    "RELEASE",
-                    &mut gate.release_ms,
-                    5.0,
-                    4000.0,
-                    150.0,
-                    "ms",
-                    Color32::from_rgb(80, 185, 250),
-                    32.0,
-                    true,
-                    false,
-                )
-                .changed();
-                changed |= x32_dial(
-                    ui,
-                    "KEY FLT",
-                    &mut gate.filter_freq,
-                    20.0,
-                    20000.0,
-                    1000.0,
-                    "Hz",
-                    Color32::from_rgb(200, 210, 224),
-                    32.0,
-                    true,
-                    false,
-                )
-                .changed();
-            });
-            // Key Source & Sidechain Filter
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Key:").size(9.5));
-                ComboBox::from_id_salt(("gate_key", idx))
-                    .width(68.0)
-                    .selected_text(gate.key_source.label())
-                    .show_ui(ui, |ui| {
-                        for src in KeySource::all_options() {
-                            if ui
-                                .selectable_value(&mut gate.key_source, src, src.label())
-                                .changed()
-                            {
-                                changed = true;
-                            }
+                    for mode in GateMode::ALL {
+                        if ui.selectable_label(gate.mode == mode, mode.label()).clicked() {
+                            gate.mode = mode;
+                            inner_changed = true;
                         }
-                    });
-                if ui.selectable_label(gate.filter_on, "Flt").clicked() {
-                    gate.filter_on = !gate.filter_on;
-                    changed = true;
-                }
-                ComboBox::from_id_salt(("gate_flt", idx))
-                    .width(52.0)
-                    .selected_text(gate.filter_type.label())
-                    .show_ui(ui, |ui| {
-                        for ft in KeyFilterType::ALL {
-                            if ui
-                                .selectable_value(&mut gate.filter_type, ft, ft.label())
-                                .changed()
-                            {
-                                changed = true;
+                    }
+                    ComboBox::from_id_salt(("gate_preset", idx))
+                        .width(96.0)
+                        .selected_text("Preset ▾")
+                        .show_ui(ui, |ui| {
+                            for (p_idx, name) in GATE_PRESETS.iter().enumerate() {
+                                if ui.selectable_label(false, *name).clicked() {
+                                    apply_gate_preset(gate, p_idx);
+                                    inner_changed = true;
+                                }
                             }
-                        }
+                        });
+                    if ui
+                        .small_button("↺")
+                        .on_hover_text("Gate auf Standardwerte (Init) zurücksetzen")
+                        .clicked()
+                    {
+                        *gate = GateConfig::default();
+                        inner_changed = true;
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    inner_changed |= x32_dial(
+                        ui,
+                        "THRESH",
+                        &mut gate.threshold_db,
+                        -80.0,
+                        0.0,
+                        -50.0,
+                        "dB",
+                        Color32::from_rgb(245, 175, 45),
+                        32.0,
+                        false,
+                        false,
+                    )
+                    .changed();
+                    inner_changed |= x32_dial(
+                        ui,
+                        "RANGE",
+                        &mut gate.range_db,
+                        3.0,
+                        60.0,
+                        40.0,
+                        "dB",
+                        Color32::from_rgb(80, 185, 250),
+                        32.0,
+                        false,
+                        false,
+                    )
+                    .changed();
+                    inner_changed |= x32_dial(
+                        ui,
+                        "ATTACK",
+                        &mut gate.attack_ms,
+                        0.0,
+                        120.0,
+                        2.0,
+                        "ms",
+                        Color32::from_rgb(80, 215, 140),
+                        32.0,
+                        false,
+                        false,
+                    )
+                    .changed();
+                    inner_changed |= x32_dial(
+                        ui,
+                        "HOLD",
+                        &mut gate.hold_ms,
+                        0.02,
+                        2000.0,
+                        50.0,
+                        "ms",
+                        Color32::from_rgb(245, 175, 45),
+                        32.0,
+                        true,
+                        false,
+                    )
+                    .changed();
+                    inner_changed |= x32_dial(
+                        ui,
+                        "RELEASE",
+                        &mut gate.release_ms,
+                        5.0,
+                        4000.0,
+                        150.0,
+                        "ms",
+                        Color32::from_rgb(80, 185, 250),
+                        32.0,
+                        true,
+                        false,
+                    )
+                    .changed();
+                });
+                inner_changed
+            });
+            ui.add_space(3.0);
+            changed |= render_recessed_block(ui, "KEY / SIDECHAIN FILTER", |ui| {
+                let mut inner_changed = false;
+                ui.horizontal_wrapped(|ui| {
+                    inner_changed |= x32_dial(
+                        ui,
+                        "KEY FLT",
+                        &mut gate.filter_freq,
+                        20.0,
+                        20000.0,
+                        1000.0,
+                        "Hz",
+                        Color32::from_rgb(200, 210, 224),
+                        28.0,
+                        true,
+                        false,
+                    )
+                    .changed();
+                    ui.vertical(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("Source:").size(9.5));
+                            ComboBox::from_id_salt(("gate_key", idx))
+                                .width(68.0)
+                                .selected_text(gate.key_source.label())
+                                .show_ui(ui, |ui| {
+                                    for src in KeySource::all_options() {
+                                        if ui
+                                            .selectable_value(&mut gate.key_source, src, src.label())
+                                            .changed()
+                                        {
+                                            inner_changed = true;
+                                        }
+                                    }
+                                });
+                            if ui.selectable_label(gate.filter_on, "FLT ON").clicked() {
+                                gate.filter_on = !gate.filter_on;
+                                inner_changed = true;
+                            }
+                            ComboBox::from_id_salt(("gate_flt", idx))
+                                .width(52.0)
+                                .selected_text(gate.filter_type.label())
+                                .show_ui(ui, |ui| {
+                                    for ft in KeyFilterType::ALL {
+                                        if ui
+                                            .selectable_value(&mut gate.filter_type, ft, ft.label())
+                                            .changed()
+                                        {
+                                            inner_changed = true;
+                                        }
+                                    }
+                                });
+                            if ui.selectable_label(gate.key_solo, "SOLO").clicked() {
+                                gate.key_solo = !gate.key_solo;
+                                inner_changed = true;
+                            }
+                        });
                     });
+                });
+                inner_changed
             });
         });
     });
@@ -943,7 +979,7 @@ fn render_dyn_tab(
     ui: &mut Ui,
     console: &mut ConsoleState,
     meters: &MeterSnapshot,
-    tft: &mut TftUiState,
+    _tft: &mut TftUiState,
     avail_w: f32,
 ) -> bool {
     let mut changed = false;
@@ -985,228 +1021,260 @@ fn render_dyn_tab(
         });
 
         ui.vertical(|ui| {
-            ui.horizontal_wrapped(|ui| {
-                changed |= ui.checkbox(&mut dyn_cfg.on, "DYN").changed();
-                if ui.selectable_label(dyn_cfg.mode == DynMode::Comp, "COMP").clicked() {
-                    dyn_cfg.mode = DynMode::Comp;
-                    changed = true;
-                }
-                if ui.selectable_label(dyn_cfg.mode == DynMode::Exp, "EXP").clicked() {
-                    dyn_cfg.mode = DynMode::Exp;
-                    changed = true;
-                }
-                if ui.selectable_label(dyn_cfg.det_mode == DetMode::Peak, "PEAK").clicked() {
-                    dyn_cfg.det_mode = DetMode::Peak;
-                    changed = true;
-                }
-                if ui.selectable_label(dyn_cfg.det_mode == DetMode::Rms, "RMS").clicked() {
-                    dyn_cfg.det_mode = DetMode::Rms;
-                    changed = true;
-                }
-                if ui.selectable_label(dyn_cfg.env_mode == EnvMode::Lin, "LIN").clicked() {
-                    dyn_cfg.env_mode = EnvMode::Lin;
-                    changed = true;
-                }
-                if ui.selectable_label(dyn_cfg.env_mode == EnvMode::Log, "LOG").clicked() {
-                    dyn_cfg.env_mode = EnvMode::Log;
-                    changed = true;
-                }
-                if show_pre_post {
+            changed |= render_recessed_block(ui, "DYNAMICS (COMPRESSOR / EXPANDER)", |ui| {
+                let mut inner_changed = false;
+                ui.horizontal_wrapped(|ui| {
+                    inner_changed |= ui.checkbox(&mut dyn_cfg.on, "DYN").changed();
+                    if ui.selectable_label(dyn_cfg.mode == DynMode::Comp, "COMP").clicked() {
+                        dyn_cfg.mode = DynMode::Comp;
+                        inner_changed = true;
+                    }
+                    if ui.selectable_label(dyn_cfg.mode == DynMode::Exp, "EXP").clicked() {
+                        dyn_cfg.mode = DynMode::Exp;
+                        inner_changed = true;
+                    }
+                    if ui.selectable_label(dyn_cfg.det_mode == DetMode::Peak, "PEAK").clicked() {
+                        dyn_cfg.det_mode = DetMode::Peak;
+                        inner_changed = true;
+                    }
+                    if ui.selectable_label(dyn_cfg.det_mode == DetMode::Rms, "RMS").clicked() {
+                        dyn_cfg.det_mode = DetMode::Rms;
+                        inner_changed = true;
+                    }
+                    if ui.selectable_label(dyn_cfg.env_mode == EnvMode::Lin, "LIN").clicked() {
+                        dyn_cfg.env_mode = EnvMode::Lin;
+                        inner_changed = true;
+                    }
+                    if ui.selectable_label(dyn_cfg.env_mode == EnvMode::Log, "LOG").clicked() {
+                        dyn_cfg.env_mode = EnvMode::Log;
+                        inner_changed = true;
+                    }
+                    if show_pre_post {
+                        if ui
+                            .selectable_label(
+                                dyn_cfg.post_eq,
+                                if dyn_cfg.post_eq { "POST EQ" } else { "PRE EQ" },
+                            )
+                            .clicked()
+                        {
+                            dyn_cfg.post_eq = !dyn_cfg.post_eq;
+                            inner_changed = true;
+                        }
+                    }
+                    inner_changed |= ui.checkbox(&mut dyn_cfg.auto_gain, "AUTO GAIN").changed();
+                    ComboBox::from_id_salt("dyn_preset")
+                        .width(96.0)
+                        .selected_text("Preset ▾")
+                        .show_ui(ui, |ui| {
+                            for (p_idx, name) in DYN_PRESETS.iter().enumerate() {
+                                if ui.selectable_label(false, *name).clicked() {
+                                    apply_dyn_preset(dyn_cfg, p_idx);
+                                    inner_changed = true;
+                                }
+                            }
+                        });
                     if ui
-                        .selectable_label(dyn_cfg.post_eq, if dyn_cfg.post_eq { "POST EQ" } else { "PRE EQ" })
+                        .small_button("↺")
+                        .on_hover_text("Dynamics auf Standardwerte (Init) zurücksetzen")
                         .clicked()
                     {
-                        dyn_cfg.post_eq = !dyn_cfg.post_eq;
-                        changed = true;
+                        *dyn_cfg = DynamicsConfig::default();
+                        inner_changed = true;
                     }
-                }
-                changed |= ui.checkbox(&mut dyn_cfg.auto_gain, "AUTO GAIN").changed();
-                if ui
-                    .button(if tft.dyn_encoder_page == 0 { "Pg 1/2" } else { "Pg 2/2" })
-                    .clicked()
-                {
-                    tft.dyn_encoder_page = 1 - tft.dyn_encoder_page;
-                }
-            });
+                });
 
-            ui.horizontal_wrapped(|ui| {
-                changed |= x32_dial(
-                    ui,
-                    "THRESH",
-                    &mut dyn_cfg.threshold_db,
-                    -60.0,
-                    0.0,
-                    -18.0,
-                    "dB",
-                    Color32::from_rgb(245, 175, 45),
-                    30.0,
-                    false,
-                    false,
-                )
-                .changed();
-                changed |= x32_dial(
-                    ui,
-                    "RATIO",
-                    &mut dyn_cfg.ratio,
-                    1.1,
-                    100.0,
-                    3.0,
-                    ":1",
-                    Color32::from_rgb(80, 185, 250),
-                    30.0,
-                    true,
-                    false,
-                )
-                .changed();
-                changed |= x32_dial(
-                    ui,
-                    "KNEE",
-                    &mut dyn_cfg.knee,
-                    0.0,
-                    5.0,
-                    2.0,
-                    "",
-                    Color32::from_rgb(80, 215, 140),
-                    30.0,
-                    false,
-                    false,
-                )
-                .on_hover_text(format!(
-                    "Soft-Knee Breite: {:.0} dB (X32 Skala 0 = Hard .. 5 = 40 dB)",
-                    dyn_cfg.knee_width_db()
-                ))
-                .changed();
-                changed |= x32_dial(
-                    ui,
-                    "GAIN",
-                    &mut dyn_cfg.makeup_db,
-                    0.0,
-                    24.0,
-                    0.0,
-                    "dB",
-                    Color32::from_rgb(245, 175, 45),
-                    30.0,
-                    false,
-                    false,
-                )
-                .changed();
-                changed |= x32_dial(
-                    ui,
-                    "MIX",
-                    &mut dyn_cfg.mix_pct,
-                    0.0,
-                    100.0,
-                    100.0,
-                    "%",
-                    Color32::from_rgb(205, 115, 225),
-                    30.0,
-                    false,
-                    false,
-                )
-                .changed();
+                ui.horizontal_wrapped(|ui| {
+                    inner_changed |= x32_dial(
+                        ui,
+                        "THRESH",
+                        &mut dyn_cfg.threshold_db,
+                        -60.0,
+                        0.0,
+                        -18.0,
+                        "dB",
+                        Color32::from_rgb(245, 175, 45),
+                        29.0,
+                        false,
+                        false,
+                    )
+                    .changed();
+                    inner_changed |= x32_dial(
+                        ui,
+                        "RATIO",
+                        &mut dyn_cfg.ratio,
+                        1.1,
+                        100.0,
+                        3.0,
+                        ":1",
+                        Color32::from_rgb(80, 185, 250),
+                        29.0,
+                        true,
+                        false,
+                    )
+                    .changed();
+                    inner_changed |= x32_dial(
+                        ui,
+                        "KNEE",
+                        &mut dyn_cfg.knee,
+                        0.0,
+                        5.0,
+                        2.0,
+                        "",
+                        Color32::from_rgb(80, 215, 140),
+                        29.0,
+                        false,
+                        false,
+                    )
+                    .on_hover_text(format!(
+                        "Soft-Knee Breite: {:.0} dB (X32 Skala 0 = Hard .. 5 = 40 dB)",
+                        dyn_cfg.knee_width_db()
+                    ))
+                    .changed();
+                    inner_changed |= x32_dial(
+                        ui,
+                        "GAIN",
+                        &mut dyn_cfg.makeup_db,
+                        0.0,
+                        24.0,
+                        0.0,
+                        "dB",
+                        Color32::from_rgb(245, 175, 45),
+                        29.0,
+                        false,
+                        false,
+                    )
+                    .changed();
+                    inner_changed |= x32_dial(
+                        ui,
+                        "MIX",
+                        &mut dyn_cfg.mix_pct,
+                        0.0,
+                        100.0,
+                        100.0,
+                        "%",
+                        Color32::from_rgb(205, 115, 225),
+                        29.0,
+                        false,
+                        false,
+                    )
+                    .changed();
+                    inner_changed |= x32_dial(
+                        ui,
+                        "ATTACK",
+                        &mut dyn_cfg.attack_ms,
+                        0.0,
+                        120.0,
+                        10.0,
+                        "ms",
+                        Color32::from_rgb(80, 215, 140),
+                        29.0,
+                        false,
+                        false,
+                    )
+                    .changed();
+                    inner_changed |= x32_dial(
+                        ui,
+                        "HOLD",
+                        &mut dyn_cfg.hold_ms,
+                        0.02,
+                        2000.0,
+                        10.0,
+                        "ms",
+                        Color32::from_rgb(245, 175, 45),
+                        29.0,
+                        true,
+                        false,
+                    )
+                    .changed();
+                    inner_changed |= x32_dial(
+                        ui,
+                        "RELEASE",
+                        &mut dyn_cfg.release_ms,
+                        5.0,
+                        4000.0,
+                        120.0,
+                        "ms",
+                        Color32::from_rgb(80, 185, 250),
+                        29.0,
+                        true,
+                        false,
+                    )
+                    .changed();
+                });
+                inner_changed
             });
-
-            ui.horizontal_wrapped(|ui| {
-                changed |= x32_dial(
-                    ui,
-                    "ATTACK",
-                    &mut dyn_cfg.attack_ms,
-                    0.0,
-                    120.0,
-                    10.0,
-                    "ms",
-                    Color32::from_rgb(80, 215, 140),
-                    30.0,
-                    false,
-                    false,
-                )
-                .changed();
-                changed |= x32_dial(
-                    ui,
-                    "HOLD",
-                    &mut dyn_cfg.hold_ms,
-                    0.02,
-                    2000.0,
-                    10.0,
-                    "ms",
-                    Color32::from_rgb(245, 175, 45),
-                    30.0,
-                    true,
-                    false,
-                )
-                .changed();
-                changed |= x32_dial(
-                    ui,
-                    "RELEASE",
-                    &mut dyn_cfg.release_ms,
-                    5.0,
-                    4000.0,
-                    120.0,
-                    "ms",
-                    Color32::from_rgb(80, 185, 250),
-                    30.0,
-                    true,
-                    false,
-                )
-                .changed();
-                changed |= x32_dial(
-                    ui,
-                    "KEY FLT",
-                    &mut dyn_cfg.filter_freq,
-                    20.0,
-                    20000.0,
-                    1000.0,
-                    "Hz",
-                    Color32::from_rgb(200, 210, 224),
-                    30.0,
-                    true,
-                    false,
-                )
-                .changed();
-            });
-
-            // Sidechain / Key Filter Row
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Key:").size(9.5));
-                ComboBox::from_id_salt("dyn_key_src")
-                    .width(66.0)
-                    .selected_text(dyn_cfg.key_source.label())
-                    .show_ui(ui, |ui| {
-                        for src in KeySource::all_options() {
-                            if ui
-                                .selectable_value(&mut dyn_cfg.key_source, src, src.label())
-                                .changed()
-                            {
-                                changed = true;
+            ui.add_space(3.0);
+            changed |= render_recessed_block(ui, "KEY / SIDECHAIN FILTER", |ui| {
+                let mut inner_changed = false;
+                ui.horizontal_wrapped(|ui| {
+                    inner_changed |= x32_dial(
+                        ui,
+                        "KEY FLT",
+                        &mut dyn_cfg.filter_freq,
+                        20.0,
+                        20000.0,
+                        1000.0,
+                        "Hz",
+                        Color32::from_rgb(200, 210, 224),
+                        28.0,
+                        true,
+                        false,
+                    )
+                    .changed();
+                    ui.vertical(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("Source:").size(9.5));
+                            ComboBox::from_id_salt("dyn_key_src")
+                                .width(66.0)
+                                .selected_text(dyn_cfg.key_source.label())
+                                .show_ui(ui, |ui| {
+                                    for src in KeySource::all_options() {
+                                        if ui
+                                            .selectable_value(
+                                                &mut dyn_cfg.key_source,
+                                                src,
+                                                src.label(),
+                                            )
+                                            .changed()
+                                        {
+                                            inner_changed = true;
+                                        }
+                                    }
+                                });
+                            if ui.selectable_label(dyn_cfg.filter_on, "FLT ON").clicked() {
+                                dyn_cfg.filter_on = !dyn_cfg.filter_on;
+                                inner_changed = true;
                             }
-                        }
-                    });
-                if ui.selectable_label(dyn_cfg.filter_on, "Flt").clicked() {
-                    dyn_cfg.filter_on = !dyn_cfg.filter_on;
-                    changed = true;
-                }
-                ComboBox::from_id_salt("dyn_flt_type")
-                    .width(50.0)
-                    .selected_text(dyn_cfg.filter_type.label())
-                    .show_ui(ui, |ui| {
-                        for ft in KeyFilterType::ALL {
-                            if ui
-                                .selectable_value(&mut dyn_cfg.filter_type, ft, ft.label())
-                                .changed()
-                            {
-                                changed = true;
+                            ComboBox::from_id_salt("dyn_flt_type")
+                                .width(50.0)
+                                .selected_text(dyn_cfg.filter_type.label())
+                                .show_ui(ui, |ui| {
+                                    for ft in KeyFilterType::ALL {
+                                        if ui
+                                            .selectable_value(
+                                                &mut dyn_cfg.filter_type,
+                                                ft,
+                                                ft.label(),
+                                            )
+                                            .changed()
+                                        {
+                                            inner_changed = true;
+                                        }
+                                    }
+                                });
+                            if ui.selectable_label(dyn_cfg.key_solo, "SOLO").clicked() {
+                                dyn_cfg.key_solo = !dyn_cfg.key_solo;
+                                inner_changed = true;
                             }
-                        }
+                            ui.label(
+                                RichText::new(format!("Knee: {:.0}dB", dyn_cfg.knee_width_db()))
+                                    .size(9.0)
+                                    .color(Color32::from_rgb(130, 215, 160)),
+                            );
+                        });
                     });
-                if ui.selectable_label(dyn_cfg.key_solo, "Solo").clicked() {
-                    dyn_cfg.key_solo = !dyn_cfg.key_solo;
-                    changed = true;
-                }
-                ui.label(
-                    RichText::new(format!("Knee: {:.0}dB", dyn_cfg.knee_width_db()))
-                        .size(9.0)
-                        .color(Color32::from_rgb(130, 215, 160)),
-                );
+                });
+                inner_changed
             });
         });
     });
@@ -1996,6 +2064,17 @@ fn render_eq_graph_with_rta(
         {
             tft.eq_rta_mode = (tft.eq_rta_mode + 1) % 3;
         }
+        ComboBox::from_id_salt("eq_preset")
+            .width(96.0)
+            .selected_text("Preset ▾")
+            .show_ui(ui, |ui| {
+                for (p_idx, name) in EQ_PRESETS.iter().enumerate() {
+                    if ui.selectable_label(false, *name).clicked() {
+                        apply_eq_preset(console, p_idx);
+                        changed = true;
+                    }
+                }
+            });
         if let Some(b) = get_eq_band_mut(console, tft.active_eq_band) {
             ui.label(
                 RichText::new(format!(
@@ -2560,36 +2639,25 @@ fn current_encoder_labels(console: &ConsoleState, tft: &TftUiState) -> [String; 
                 if let SelectedStrip::Input(i) = console.selected {
                     let g = &console.channels[i].gate;
                     return [
-                        format!("Thr {:.0}dB", g.threshold_db),
-                        format!("Rng {:.0}dB", g.range_db),
-                        format!("Att {:.1}ms", g.attack_ms),
-                        format!("Hld {:.0}ms", g.hold_ms),
-                        format!("Rel {:.0}ms", g.release_ms),
-                        format!("Key {:.0}", g.filter_freq),
+                        format!("Mode {}", g.mode.label()),
+                        format!("Src {}", g.key_source.label()),
+                        if g.filter_on { "Flt ON".into() } else { "Flt OFF".into() },
+                        if g.key_solo { "SOLO".into() } else { "Solo-".into() },
+                        "Init Reset".into(),
+                        if g.on { "GATE ON".into() } else { "GATE OFF".into() },
                     ];
                 }
             }
             HomeSubTab::Dyn => {
                 if let Some(d) = get_dynamics_ref(console) {
-                    if tft.dyn_encoder_page == 0 {
-                        return [
-                            format!("Thr {:.0}dB", d.threshold_db),
-                            format!("Rat {:.1}:1", d.ratio),
-                            format!("Gain {:+.1}", d.makeup_db),
-                            format!("Att {:.1}ms", d.attack_ms),
-                            format!("Rel {:.0}ms", d.release_ms),
-                            format!("Mix {:.0}%", d.mix_pct),
-                        ];
-                    } else {
-                        return [
-                            format!("Kn{:.1}/{:.0}dB", d.knee, d.knee_width_db()),
-                            format!("Hld {:.0}ms", d.hold_ms),
-                            format!("Key {:.0}", d.filter_freq),
-                            if d.mode == DynMode::Comp { "COMP".into() } else { "EXP".into() },
-                            if d.det_mode == DetMode::Peak { "PEAK".into() } else { "RMS".into() },
-                            d.env_mode.label().to_string(),
-                        ];
-                    }
+                    return [
+                        if d.mode == DynMode::Comp { "COMP".into() } else { "EXP".into() },
+                        if d.det_mode == DetMode::Peak { "PEAK".into() } else { "RMS".into() },
+                        d.env_mode.label().to_string(),
+                        if d.post_eq { "POST EQ".into() } else { "PRE EQ".into() },
+                        if d.auto_gain { "AUTO ON".into() } else { "AUTO OFF".into() },
+                        if d.on { "DYN ON".into() } else { "DYN OFF".into() },
+                    ];
                 }
             }
             HomeSubTab::Eq => {
@@ -2637,7 +2705,8 @@ fn current_encoder_labels(console: &ConsoleState, tft: &TftUiState) -> [String; 
         return crate::views::fx_rack::fx_encoder_labels(
             console,
             tft.active_fx_slot,
-            tft.geq_selected_band,
+            &tft.fx_preset_idx,
+            tft.fx_home_view,
         );
     }
 
@@ -2809,117 +2878,131 @@ fn render_tft_bottom_encoders(
                 }
             }
             HomeSubTab::Dyn => {
-                let page = tft.dyn_encoder_page;
                 if let Some(d) = get_dynamics_mut(console) {
-                    if page == 0 {
-                        ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
-                            ui.vertical_centered(|ui| {
-                                changed |= rotary_knob(ui, "Thr", &mut d.threshold_db, -60.0, 0.0, -18.0, "dB", Color32::from_rgb(245, 175, 45), knob_size).changed();
-                            });
+                    let mut mode_i = if d.mode == DynMode::Comp { 0 } else { 1 };
+                    ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                        ui.vertical_centered(|ui| {
+                            if discrete_knob(ui, "dyn_m", "Mode", &mut mode_i, &["COMP", "EXP"], Color32::from_rgb(245, 175, 45), knob_size).changed() {
+                                d.mode = if mode_i == 0 { DynMode::Comp } else { DynMode::Exp };
+                                changed = true;
+                            }
                         });
-                        ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
-                            ui.vertical_centered(|ui| {
-                                changed |= rotary_knob(ui, "Ratio", &mut d.ratio, 1.1, 100.0, 3.0, ":1", Color32::from_rgb(80, 185, 250), knob_size).changed();
-                            });
+                    });
+                    let mut det_i = if d.det_mode == DetMode::Peak { 0 } else { 1 };
+                    ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                        ui.vertical_centered(|ui| {
+                            if discrete_knob(ui, "dyn_d", "Det", &mut det_i, &["PEAK", "RMS"], Color32::from_rgb(80, 185, 250), knob_size).changed() {
+                                d.det_mode = if det_i == 0 { DetMode::Peak } else { DetMode::Rms };
+                                changed = true;
+                            }
                         });
-                        ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
-                            ui.vertical_centered(|ui| {
-                                changed |= rotary_knob(ui, "Gain", &mut d.makeup_db, 0.0, 24.0, 0.0, "dB", Color32::from_rgb(80, 215, 140), knob_size).changed();
-                            });
+                    });
+                    let mut env_i = if d.env_mode == EnvMode::Lin { 0 } else { 1 };
+                    ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                        ui.vertical_centered(|ui| {
+                            if discrete_knob(ui, "dyn_e", "Env", &mut env_i, &["LIN", "LOG"], Color32::from_rgb(80, 215, 140), knob_size).changed() {
+                                d.env_mode = if env_i == 0 { EnvMode::Lin } else { EnvMode::Log };
+                                changed = true;
+                            }
                         });
-                        ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
-                            ui.vertical_centered(|ui| {
-                                changed |= rotary_knob(ui, "Att", &mut d.attack_ms, 0.0, 120.0, 10.0, "ms", Color32::from_rgb(245, 175, 45), knob_size).changed();
-                            });
+                    });
+                    ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(10.0);
+                            if led_button(
+                                ui,
+                                if d.post_eq { "POST EQ" } else { "PRE EQ" },
+                                d.post_eq,
+                                LedColor::Amber,
+                                btn_sz,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                d.post_eq = !d.post_eq;
+                                changed = true;
+                            }
                         });
-                        ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
-                            ui.vertical_centered(|ui| {
-                                changed |= rotary_knob(ui, "Rel", &mut d.release_ms, 5.0, 4000.0, 120.0, "ms", Color32::from_rgb(80, 185, 250), knob_size).changed();
-                            });
+                    });
+                    ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(10.0);
+                            if led_button(ui, "AUTO GN", d.auto_gain, LedColor::Green, btn_sz, false).clicked() {
+                                d.auto_gain = !d.auto_gain;
+                                changed = true;
+                            }
                         });
-                        ui.scope_builder(UiBuilder::new().max_rect(col_rect(5)), |ui| {
-                            ui.vertical_centered(|ui| {
-                                changed |= rotary_knob(ui, "Mix", &mut d.mix_pct, 0.0, 100.0, 100.0, "%", Color32::from_rgb(210, 215, 225), knob_size).changed();
-                            });
+                    });
+                    ui.scope_builder(UiBuilder::new().max_rect(col_rect(5)), |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(10.0);
+                            if led_button(ui, "DYN ON", d.on, LedColor::Amber, btn_sz, false).clicked() {
+                                d.on = !d.on;
+                                changed = true;
+                            }
                         });
-                    } else {
-                        ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
-                            ui.vertical_centered(|ui| {
-                                changed |= rotary_knob(ui, "Knee", &mut d.knee, 0.0, 5.0, 2.0, "", Color32::from_rgb(245, 175, 45), knob_size).changed();
-                            });
-                        });
-                        ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
-                            ui.vertical_centered(|ui| {
-                                changed |= rotary_knob(ui, "Hold", &mut d.hold_ms, 0.02, 2000.0, 10.0, "ms", Color32::from_rgb(80, 185, 250), knob_size).changed();
-                            });
-                        });
-                        ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
-                            ui.vertical_centered(|ui| {
-                                changed |= rotary_knob(ui, "KeyHz", &mut d.filter_freq, 20.0, 20000.0, 1000.0, "Hz", Color32::from_rgb(80, 215, 140), knob_size).changed();
-                            });
-                        });
-                        let mut mode_i = if d.mode == DynMode::Comp { 0 } else { 1 };
-                        ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
-                            ui.vertical_centered(|ui| {
-                                if discrete_knob(ui, "dyn_m", "Mode", &mut mode_i, &["COMP", "EXP"], Color32::from_rgb(245, 175, 45), knob_size).changed() {
-                                    d.mode = if mode_i == 0 { DynMode::Comp } else { DynMode::Exp };
-                                    changed = true;
-                                }
-                            });
-                        });
-                        let mut det_i = if d.det_mode == DetMode::Peak { 0 } else { 1 };
-                        ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
-                            ui.vertical_centered(|ui| {
-                                if discrete_knob(ui, "dyn_d", "Det", &mut det_i, &["PEAK", "RMS"], Color32::from_rgb(80, 185, 250), knob_size).changed() {
-                                    d.det_mode = if det_i == 0 { DetMode::Peak } else { DetMode::Rms };
-                                    changed = true;
-                                }
-                            });
-                        });
-                        let mut env_i = if d.env_mode == EnvMode::Lin { 0 } else { 1 };
-                        ui.scope_builder(UiBuilder::new().max_rect(col_rect(5)), |ui| {
-                            ui.vertical_centered(|ui| {
-                                if discrete_knob(ui, "dyn_e", "Env", &mut env_i, &["LIN", "LOG"], Color32::from_rgb(80, 215, 140), knob_size).changed() {
-                                    d.env_mode = if env_i == 0 { EnvMode::Lin } else { EnvMode::Log };
-                                    changed = true;
-                                }
-                            });
-                        });
-                    }
+                    });
                     return changed;
                 }
             }
             HomeSubTab::Gate => {
                 if let SelectedStrip::Input(i) = console.selected {
                     let g = &mut console.channels[i].gate;
+                    let mut gm_idx = GateMode::ALL.iter().position(|m| *m == g.mode).unwrap_or(3);
                     ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
                         ui.vertical_centered(|ui| {
-                            changed |= rotary_knob(ui, "Thr", &mut g.threshold_db, -80.0, 0.0, -50.0, "dB", Color32::from_rgb(245, 175, 45), knob_size).changed();
+                            if discrete_knob(ui, "gt_m", "Mode", &mut gm_idx, &["EXP2", "EXP3", "EXP4", "GATE", "DUCK"], Color32::from_rgb(245, 175, 45), knob_size).changed() {
+                                g.mode = GateMode::ALL[gm_idx];
+                                changed = true;
+                            }
                         });
                     });
+                    let key_opts = KeySource::all_options();
+                    let key_strs: Vec<String> = key_opts.iter().map(|k| k.label()).collect();
+                    let key_lbls: Vec<&str> = key_strs.iter().map(String::as_str).collect();
+                    let mut ks_idx = key_opts.iter().position(|k| *k == g.key_source).unwrap_or(0);
                     ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
                         ui.vertical_centered(|ui| {
-                            changed |= rotary_knob(ui, "Range", &mut g.range_db, 3.0, 60.0, 40.0, "dB", Color32::from_rgb(80, 185, 250), knob_size).changed();
+                            if discrete_knob(ui, "gt_ks", "KeySrc", &mut ks_idx, &key_lbls, Color32::from_rgb(80, 185, 250), knob_size).changed() {
+                                g.key_source = key_opts[ks_idx];
+                                changed = true;
+                            }
                         });
                     });
                     ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
                         ui.vertical_centered(|ui| {
-                            changed |= rotary_knob(ui, "Att", &mut g.attack_ms, 0.0, 120.0, 2.0, "ms", Color32::from_rgb(80, 215, 140), knob_size).changed();
+                            ui.add_space(10.0);
+                            if led_button(ui, "FLT ON", g.filter_on, LedColor::Amber, btn_sz, false).clicked() {
+                                g.filter_on = !g.filter_on;
+                                changed = true;
+                            }
                         });
                     });
                     ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
                         ui.vertical_centered(|ui| {
-                            changed |= rotary_knob(ui, "Hold", &mut g.hold_ms, 0.02, 2000.0, 50.0, "ms", Color32::from_rgb(245, 175, 45), knob_size).changed();
+                            ui.add_space(10.0);
+                            if led_button(ui, "SOLO", g.key_solo, LedColor::Yellow, btn_sz, false).clicked() {
+                                g.key_solo = !g.key_solo;
+                                changed = true;
+                            }
                         });
                     });
                     ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
                         ui.vertical_centered(|ui| {
-                            changed |= rotary_knob(ui, "Rel", &mut g.release_ms, 5.0, 4000.0, 150.0, "ms", Color32::from_rgb(80, 185, 250), knob_size).changed();
+                            ui.add_space(10.0);
+                            if led_button(ui, "RESET", false, LedColor::Red, btn_sz, false).clicked() {
+                                *g = GateConfig::default();
+                                changed = true;
+                            }
                         });
                     });
                     ui.scope_builder(UiBuilder::new().max_rect(col_rect(5)), |ui| {
                         ui.vertical_centered(|ui| {
-                            changed |= rotary_knob(ui, "KeyHz", &mut g.filter_freq, 20.0, 20000.0, 1000.0, "Hz", Color32::from_rgb(210, 215, 225), knob_size).changed();
+                            ui.add_space(10.0);
+                            if led_button(ui, "GATE ON", g.on, LedColor::Amber, btn_sz, false).clicked() {
+                                g.on = !g.on;
+                                changed = true;
+                            }
                         });
                     });
                     return changed;
@@ -3072,8 +3155,10 @@ fn render_tft_bottom_encoders(
         return crate::views::fx_rack::render_fx_bottom_encoders(
             ui,
             console,
-            tft.active_fx_slot,
-            &mut tft.geq_selected_band,
+            &mut tft.active_fx_slot,
+            &mut tft.fx_home_view,
+            &mut tft.fx_browser_open,
+            &mut tft.fx_preset_idx,
             col_rect,
             knob_size,
             btn_sz,
@@ -3202,5 +3287,281 @@ fn set_eq_on(console: &mut ConsoleState, on: bool) {
         SelectedStrip::MainLr => console.main_bus.lr_eq.on = on,
         SelectedStrip::MainMc => console.main_bus.mc_eq.on = on,
         SelectedStrip::Dca(_) => {}
+    }
+}
+
+/// X32-Edit style recessed dark container block with mini section title.
+fn render_recessed_block(
+    ui: &mut Ui,
+    title: &str,
+    add_contents: impl FnOnce(&mut Ui) -> bool,
+) -> bool {
+    let mut changed = false;
+    egui::Frame::new()
+        .fill(Color32::from_rgb(13, 21, 34))
+        .stroke(Stroke::new(1.0, Color32::from_rgb(38, 60, 90)))
+        .corner_radius(3.0)
+        .inner_margin(egui::Margin::symmetric(6, 4))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(title)
+                    .size(8.5)
+                    .strong()
+                    .color(Color32::from_rgb(135, 165, 200)),
+            );
+            changed = add_contents(ui);
+        });
+    changed
+}
+
+const GATE_PRESETS: &[&str] = &[
+    "Standard (Init)",
+    "Kick Tight Gate",
+    "Snare Gate",
+    "Tom Expander",
+    "Vocal Soft Exp2",
+    "Moderator Ducker",
+];
+
+fn apply_gate_preset(gate: &mut GateConfig, idx: usize) {
+    *gate = GateConfig::default();
+    match idx {
+        1 => {
+            gate.on = true;
+            gate.mode = GateMode::Gate;
+            gate.threshold_db = -34.0;
+            gate.range_db = 45.0;
+            gate.attack_ms = 0.5;
+            gate.hold_ms = 28.0;
+            gate.release_ms = 95.0;
+            gate.filter_on = true;
+            gate.filter_type = KeyFilterType::Bp3;
+            gate.filter_freq = 85.0;
+        }
+        2 => {
+            gate.on = true;
+            gate.mode = GateMode::Gate;
+            gate.threshold_db = -30.0;
+            gate.range_db = 32.0;
+            gate.attack_ms = 0.5;
+            gate.hold_ms = 18.0;
+            gate.release_ms = 130.0;
+            gate.filter_on = true;
+            gate.filter_type = KeyFilterType::Bp5;
+            gate.filter_freq = 220.0;
+        }
+        3 => {
+            gate.on = true;
+            gate.mode = GateMode::Exp3;
+            gate.threshold_db = -38.0;
+            gate.range_db = 30.0;
+            gate.attack_ms = 1.5;
+            gate.hold_ms = 35.0;
+            gate.release_ms = 260.0;
+            gate.filter_on = true;
+            gate.filter_type = KeyFilterType::Bp3;
+            gate.filter_freq = 140.0;
+        }
+        4 => {
+            gate.on = true;
+            gate.mode = GateMode::Exp2;
+            gate.threshold_db = -46.0;
+            gate.range_db = 18.0;
+            gate.attack_ms = 4.0;
+            gate.hold_ms = 45.0;
+            gate.release_ms = 220.0;
+            gate.filter_on = true;
+            gate.filter_type = KeyFilterType::Hc12;
+            gate.filter_freq = 220.0;
+        }
+        5 => {
+            gate.on = true;
+            gate.mode = GateMode::Ducker;
+            gate.threshold_db = -36.0;
+            gate.range_db = 18.0;
+            gate.attack_ms = 8.0;
+            gate.hold_ms = 180.0;
+            gate.release_ms = 450.0;
+        }
+        _ => {}
+    }
+}
+
+const DYN_PRESETS: &[&str] = &[
+    "Standard (Init)",
+    "Lead Vocal",
+    "Kick Drum",
+    "Snare Punch",
+    "E-Bass",
+    "Akustikgitarre",
+    "Master Bus Glue",
+    "Limiter",
+];
+
+fn apply_dyn_preset(d: &mut DynamicsConfig, idx: usize) {
+    *d = DynamicsConfig::default();
+    match idx {
+        1 => {
+            d.on = true;
+            d.mode = DynMode::Comp;
+            d.det_mode = DetMode::Rms;
+            d.env_mode = EnvMode::Log;
+            d.threshold_db = -18.0;
+            d.ratio = 3.5;
+            d.knee = 3.0;
+            d.makeup_db = 3.5;
+            d.attack_ms = 10.0;
+            d.hold_ms = 10.0;
+            d.release_ms = 110.0;
+        }
+        2 => {
+            d.on = true;
+            d.mode = DynMode::Comp;
+            d.det_mode = DetMode::Peak;
+            d.env_mode = EnvMode::Lin;
+            d.threshold_db = -16.0;
+            d.ratio = 4.0;
+            d.knee = 1.5;
+            d.makeup_db = 3.0;
+            d.attack_ms = 18.0;
+            d.hold_ms = 12.0;
+            d.release_ms = 95.0;
+        }
+        3 => {
+            d.on = true;
+            d.mode = DynMode::Comp;
+            d.det_mode = DetMode::Peak;
+            d.env_mode = EnvMode::Lin;
+            d.threshold_db = -15.0;
+            d.ratio = 4.5;
+            d.knee = 1.0;
+            d.makeup_db = 3.5;
+            d.attack_ms = 14.0;
+            d.hold_ms = 8.0;
+            d.release_ms = 110.0;
+            d.mix_pct = 85.0;
+        }
+        4 => {
+            d.on = true;
+            d.mode = DynMode::Comp;
+            d.det_mode = DetMode::Rms;
+            d.env_mode = EnvMode::Log;
+            d.threshold_db = -17.0;
+            d.ratio = 5.0;
+            d.knee = 2.5;
+            d.makeup_db = 4.0;
+            d.attack_ms = 12.0;
+            d.hold_ms = 15.0;
+            d.release_ms = 150.0;
+        }
+        5 => {
+            d.on = true;
+            d.mode = DynMode::Comp;
+            d.det_mode = DetMode::Rms;
+            d.env_mode = EnvMode::Log;
+            d.threshold_db = -20.0;
+            d.ratio = 3.0;
+            d.knee = 3.5;
+            d.makeup_db = 2.5;
+            d.attack_ms = 16.0;
+            d.hold_ms = 10.0;
+            d.release_ms = 140.0;
+        }
+        6 => {
+            d.on = true;
+            d.mode = DynMode::Comp;
+            d.det_mode = DetMode::Rms;
+            d.env_mode = EnvMode::Log;
+            d.threshold_db = -12.0;
+            d.ratio = 2.0;
+            d.knee = 4.0;
+            d.makeup_db = 1.5;
+            d.attack_ms = 25.0;
+            d.hold_ms = 10.0;
+            d.release_ms = 220.0;
+        }
+        7 => {
+            d.on = true;
+            d.mode = DynMode::Comp;
+            d.det_mode = DetMode::Peak;
+            d.env_mode = EnvMode::Lin;
+            d.threshold_db = -6.0;
+            d.ratio = 60.0;
+            d.knee = 0.0;
+            d.makeup_db = 0.0;
+            d.attack_ms = 0.5;
+            d.hold_ms = 5.0;
+            d.release_ms = 80.0;
+        }
+        _ => {}
+    }
+}
+
+const EQ_PRESETS: &[&str] = &[
+    "Flat (Standard)",
+    "Lead Vocal Klar",
+    "Kick Punch",
+    "Snare Crack",
+    "E-Bass Aufgeräumt",
+    "Akustikgitarre",
+];
+
+fn apply_eq_preset(console: &mut ConsoleState, idx: usize) {
+    let default_bands = match console.selected {
+        SelectedStrip::MixBus(_)
+        | SelectedStrip::Matrix(_)
+        | SelectedStrip::MainLr
+        | SelectedStrip::MainMc => ParametricEq::<6>::default_6band().bands,
+        _ => ParametricEq::<4>::default_4band().bands,
+    };
+    for (b_i, def_b) in default_bands.into_iter().enumerate() {
+        if let Some(b) = get_eq_band_mut(console, b_i) {
+            *b = def_b;
+        }
+    }
+    if idx == 0 {
+        set_eq_on(console, false);
+        return;
+    }
+    set_eq_on(console, true);
+    let specs: [(EqMode, f32, f32, f32); 4] = match idx {
+        1 => [
+            (EqMode::LCut, 100.0, 0.0, 1.5),
+            (EqMode::PEQ, 280.0, -2.5, 1.6),
+            (EqMode::PEQ, 3200.0, 2.5, 1.4),
+            (EqMode::HShv, 10000.0, 2.0, 1.2),
+        ],
+        2 => [
+            (EqMode::LCut, 32.0, 0.0, 1.5),
+            (EqMode::PEQ, 62.0, 4.0, 2.0),
+            (EqMode::PEQ, 340.0, -5.0, 2.2),
+            (EqMode::PEQ, 3800.0, 4.0, 2.0),
+        ],
+        3 => [
+            (EqMode::LCut, 110.0, 0.0, 1.5),
+            (EqMode::PEQ, 200.0, 3.0, 1.8),
+            (EqMode::PEQ, 520.0, -3.5, 2.0),
+            (EqMode::HShv, 4500.0, 3.0, 1.2),
+        ],
+        4 => [
+            (EqMode::LCut, 38.0, 0.0, 1.5),
+            (EqMode::PEQ, 90.0, 3.0, 1.6),
+            (EqMode::PEQ, 260.0, -3.0, 1.8),
+            (EqMode::PEQ, 1800.0, 2.5, 1.5),
+        ],
+        _ => [
+            (EqMode::LCut, 90.0, 0.0, 1.5),
+            (EqMode::PEQ, 220.0, -3.0, 1.8),
+            (EqMode::PEQ, 3500.0, 2.0, 1.5),
+            (EqMode::HShv, 9500.0, 2.5, 1.2),
+        ],
+    };
+    for (b_i, (mode, freq, gain_db, q)) in specs.into_iter().enumerate() {
+        if let Some(b) = get_eq_band_mut(console, b_i) {
+            b.mode = mode;
+            b.freq = freq;
+            b.gain_db = gain_db;
+            b.q = q;
+        }
     }
 }
