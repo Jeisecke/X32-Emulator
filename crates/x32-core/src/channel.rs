@@ -1,0 +1,647 @@
+use serde::{Deserialize, Serialize};
+
+/// Converts a normalized X32 fader position `[0.0, 1.0]` to decibels.
+///
+/// Authentic X32 piecewise fader taper:
+/// - `1.00` => `+10.0 dB`
+/// - `0.75` => `0.0 dB` (Unity)
+/// - `0.50` => `-10.0 dB`
+/// - `0.25` => `-30.0 dB`
+/// - `0.0625` => `-60.0 dB`
+/// - `0.00` => `-inf` (`f32::NEG_INFINITY`)
+pub fn fader_to_db(pos: f32) -> f32 {
+    let p = pos.clamp(0.0, 1.0);
+    if p <= 0.0 {
+        f32::NEG_INFINITY
+    } else if p >= 0.5 {
+        // 0.5..1.0 maps linearly from -10 dB to +10 dB (0.75 => 0 dB)
+        (p - 0.75) * 40.0
+    } else if p >= 0.25 {
+        // 0.25..0.5 maps linearly from -30 dB to -10 dB
+        -30.0 + (p - 0.25) * 80.0
+    } else if p >= 0.0625 {
+        // 0.0625..0.25 maps linearly from -60 dB to -30 dB
+        -60.0 + (p - 0.0625) * (30.0 / 0.1875)
+    } else {
+        // 0.0..0.0625 maps from -90 dB to -60 dB
+        -90.0 + (p / 0.0625) * 30.0
+    }
+}
+
+/// Converts decibels (`-90.0 ..= +10.0`, or `<= -90.0` for -inf) to X32 fader position `[0.0, 1.0]`.
+pub fn db_to_fader(db: f32) -> f32 {
+    if !db.is_finite() || db <= -90.0 {
+        0.0
+    } else if db >= 10.0 {
+        1.0
+    } else if db >= -10.0 {
+        (db / 40.0 + 0.75).clamp(0.5, 1.0)
+    } else if db >= -30.0 {
+        (0.25 + (db + 30.0) / 80.0).clamp(0.25, 0.5)
+    } else if db >= -60.0 {
+        (0.0625 + (db + 60.0) * (0.1875 / 30.0)).clamp(0.0625, 0.25)
+    } else {
+        ((db + 90.0) / 30.0 * 0.0625).clamp(0.0, 0.0625)
+    }
+}
+
+/// Converts a normalized fader position `[0.0, 1.0]` to linear amplitude gain.
+pub fn fader_to_linear(pos: f32) -> f32 {
+    let db = fader_to_db(pos);
+    if !db.is_finite() || db <= -90.0 {
+        0.0
+    } else {
+        db_to_linear(db)
+    }
+}
+
+/// Converts dB to linear amplitude (`10^(db / 20)`).
+#[inline]
+pub fn db_to_linear(db: f32) -> f32 {
+    if !db.is_finite() || db <= -120.0 {
+        0.0
+    } else {
+        10.0_f32.powf(db / 20.0)
+    }
+}
+
+/// Converts linear amplitude to dBFS (clamped at -120 dB).
+#[inline]
+pub fn linear_to_db(lin: f32) -> f32 {
+    if lin <= 1e-6 {
+        -120.0
+    } else {
+        20.0 * lin.log10()
+    }
+}
+
+/// Authentic X32 scribble strip LCD backlight colors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScribbleColor {
+    Off,
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Magenta,
+    Cyan,
+    White,
+}
+
+impl ScribbleColor {
+    pub const ALL: [ScribbleColor; 8] = [
+        Self::Off,
+        Self::Red,
+        Self::Green,
+        Self::Yellow,
+        Self::Blue,
+        Self::Magenta,
+        Self::Cyan,
+        Self::White,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Red => "Red",
+            Self::Green => "Green",
+            Self::Yellow => "Yellow",
+            Self::Blue => "Blue",
+            Self::Magenta => "Magenta",
+            Self::Cyan => "Cyan",
+            Self::White => "White",
+        }
+    }
+
+    pub fn rgb(self) -> [u8; 3] {
+        match self {
+            Self::Off => [34, 38, 44],
+            Self::Red => [215, 55, 55],
+            Self::Green => [45, 195, 85],
+            Self::Yellow => [235, 190, 45],
+            Self::Blue => [55, 125, 235],
+            Self::Magenta => [210, 65, 200],
+            Self::Cyan => [45, 205, 220],
+            Self::White => [225, 230, 238],
+        }
+    }
+}
+
+/// Per-channel/bus LCD scribble strip configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScribbleStrip {
+    pub name: String,
+    pub color: ScribbleColor,
+    pub inverted: bool,
+    pub icon_tag: String,
+}
+
+impl ScribbleStrip {
+    pub fn new(name: impl Into<String>, color: ScribbleColor) -> Self {
+        Self {
+            name: name.into(),
+            color,
+            inverted: false,
+            icon_tag: String::new(),
+        }
+    }
+}
+
+/// Preamp, phantom power, phase invert, low-cut filter and channel delay.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PreampConfig {
+    /// Gain in dB (`-12.0 ..= 60.0`)
+    pub gain_db: f32,
+    /// +48V Phantom Power
+    pub phantom_48v: bool,
+    /// Phase Invert (Ø)
+    pub phase_invert: bool,
+    /// High-pass / Low-cut filter enabled
+    pub low_cut_on: bool,
+    /// Low-cut corner frequency in Hz (`20.0 ..= 400.0`)
+    pub low_cut_freq: f32,
+    /// Channel input delay enabled
+    pub delay_on: bool,
+    /// Channel delay in ms (`0.0 ..= 500.0`)
+    pub delay_ms: f32,
+}
+
+impl Default for PreampConfig {
+    fn default() -> Self {
+        Self {
+            gain_db: 0.0,
+            phantom_48v: false,
+            phase_invert: false,
+            low_cut_on: false,
+            low_cut_freq: 80.0,
+            delay_on: false,
+            delay_ms: 0.0,
+        }
+    }
+}
+
+/// X32 Noise Gate / Expander modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GateMode {
+    Exp2,
+    Exp3,
+    Exp4,
+    Gate,
+    Ducker,
+}
+
+impl GateMode {
+    pub const ALL: [Self; 5] = [Self::Exp2, Self::Exp3, Self::Exp4, Self::Gate, Self::Ducker];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Exp2 => "EXP2",
+            Self::Exp3 => "EXP3",
+            Self::Exp4 => "EXP4",
+            Self::Gate => "GATE",
+            Self::Ducker => "DUCK",
+        }
+    }
+}
+
+/// Channel Noise Gate configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GateConfig {
+    pub on: bool,
+    pub mode: GateMode,
+    /// Threshold in dB (`-80.0 ..= 0.0`)
+    pub threshold_db: f32,
+    /// Attenuation range in dB (`3.0 ..= 60.0`)
+    pub range_db: f32,
+    /// Attack time in ms (`0.0 ..= 120.0`)
+    pub attack_ms: f32,
+    /// Hold time in ms (`0.02 ..= 2000.0`)
+    pub hold_ms: f32,
+    /// Release time in ms (`5.0 ..= 4000.0`)
+    pub release_ms: f32,
+    /// Sidechain filter enabled
+    pub filter_on: bool,
+    /// Sidechain center frequency (`20.0 ..= 20000.0`)
+    pub filter_freq: f32,
+}
+
+impl Default for GateConfig {
+    fn default() -> Self {
+        Self {
+            on: false,
+            mode: GateMode::Gate,
+            threshold_db: -50.0,
+            range_db: 40.0,
+            attack_ms: 2.0,
+            hold_ms: 50.0,
+            release_ms: 150.0,
+            filter_on: false,
+            filter_freq: 1000.0,
+        }
+    }
+}
+
+/// Dynamics processor mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DynMode {
+    Comp,
+    Exp,
+}
+
+/// Dynamics envelope detector mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DetMode {
+    Peak,
+    Rms,
+}
+
+/// Channel/Bus Dynamics (Compressor / Expander) configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DynamicsConfig {
+    pub on: bool,
+    pub mode: DynMode,
+    pub det_mode: DetMode,
+    /// Threshold in dB (`-60.0 ..= 0.0`)
+    pub threshold_db: f32,
+    /// Ratio (`1.0 ..= 100.0`, >= 50 acts as Limiter)
+    pub ratio: f32,
+    /// Soft knee (`0.0 ..= 5.0`)
+    pub knee: f32,
+    /// Makeup gain in dB (`0.0 ..= 24.0`)
+    pub makeup_db: f32,
+    /// Attack in ms (`0.0 ..= 120.0`)
+    pub attack_ms: f32,
+    /// Hold in ms (`0.02 ..= 2000.0`)
+    pub hold_ms: f32,
+    /// Release in ms (`5.0 ..= 4000.0`)
+    pub release_ms: f32,
+    /// Parallel wet mix in percent (`0.0 ..= 100.0`)
+    pub mix_pct: f32,
+}
+
+impl Default for DynamicsConfig {
+    fn default() -> Self {
+        Self {
+            on: false,
+            mode: DynMode::Comp,
+            det_mode: DetMode::Peak,
+            threshold_db: -18.0,
+            ratio: 3.0,
+            knee: 2.0,
+            makeup_db: 0.0,
+            attack_ms: 10.0,
+            hold_ms: 10.0,
+            release_ms: 120.0,
+            mix_pct: 100.0,
+        }
+    }
+}
+
+/// X32 EQ band filter shapes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EqMode {
+    LCut,
+    LShv,
+    PEQ,
+    VEQ,
+    HShv,
+    HCut,
+}
+
+impl EqMode {
+    pub const ALL: [Self; 6] = [
+        Self::LCut,
+        Self::LShv,
+        Self::PEQ,
+        Self::VEQ,
+        Self::HShv,
+        Self::HCut,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LCut => "LCut",
+            Self::LShv => "LShv",
+            Self::PEQ => "PEQ",
+            Self::VEQ => "VEQ",
+            Self::HShv => "HShv",
+            Self::HCut => "HCut",
+        }
+    }
+}
+
+/// Single parametric EQ band.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EqBand {
+    pub mode: EqMode,
+    /// Center/corner frequency in Hz (`20.0 ..= 20000.0`)
+    pub freq: f32,
+    /// Gain in dB (`-15.0 ..= 15.0`)
+    pub gain_db: f32,
+    /// Quality factor (`0.3 ..= 10.0`)
+    pub q: f32,
+}
+
+/// N-band parametric equalizer (4 bands for Input Channels, 6 bands for Mix Buses/Main/Matrix).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParametricEq<const N: usize> {
+    pub on: bool,
+    pub bands: Vec<EqBand>,
+}
+
+impl ParametricEq<4> {
+    pub fn default_4band() -> Self {
+        Self {
+            on: false,
+            bands: vec![
+                EqBand {
+                    mode: EqMode::LShv,
+                    freq: 100.0,
+                    gain_db: 0.0,
+                    q: 0.7,
+                },
+                EqBand {
+                    mode: EqMode::PEQ,
+                    freq: 400.0,
+                    gain_db: 0.0,
+                    q: 1.5,
+                },
+                EqBand {
+                    mode: EqMode::PEQ,
+                    freq: 2000.0,
+                    gain_db: 0.0,
+                    q: 1.5,
+                },
+                EqBand {
+                    mode: EqMode::HShv,
+                    freq: 8000.0,
+                    gain_db: 0.0,
+                    q: 0.7,
+                },
+            ],
+        }
+    }
+}
+
+impl ParametricEq<6> {
+    pub fn default_6band() -> Self {
+        Self {
+            on: false,
+            bands: vec![
+                EqBand {
+                    mode: EqMode::LShv,
+                    freq: 80.0,
+                    gain_db: 0.0,
+                    q: 0.7,
+                },
+                EqBand {
+                    mode: EqMode::PEQ,
+                    freq: 250.0,
+                    gain_db: 0.0,
+                    q: 1.5,
+                },
+                EqBand {
+                    mode: EqMode::PEQ,
+                    freq: 800.0,
+                    gain_db: 0.0,
+                    q: 1.5,
+                },
+                EqBand {
+                    mode: EqMode::PEQ,
+                    freq: 2500.0,
+                    gain_db: 0.0,
+                    q: 1.5,
+                },
+                EqBand {
+                    mode: EqMode::PEQ,
+                    freq: 6000.0,
+                    gain_db: 0.0,
+                    q: 1.5,
+                },
+                EqBand {
+                    mode: EqMode::HShv,
+                    freq: 10000.0,
+                    gain_db: 0.0,
+                    q: 0.7,
+                },
+            ],
+        }
+    }
+}
+
+/// Insert configuration pointing into FX slots 1..8 (indices 0..7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InsertConfig {
+    pub on: bool,
+    /// FX slot index `0..8`
+    pub fx_slot: usize,
+    /// `false` = Pre-EQ, `true` = Post-EQ
+    pub post_eq: bool,
+}
+
+impl Default for InsertConfig {
+    fn default() -> Self {
+        Self {
+            on: false,
+            fx_slot: 4, // FX5 (Dual GEQ) by default
+            post_eq: true,
+        }
+    }
+}
+
+/// Signal tap point for Mix Bus sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SendTapPoint {
+    InLc,
+    PreEq,
+    PostEq,
+    PreFader,
+    PostFader,
+    SubGroup,
+}
+
+impl SendTapPoint {
+    pub const ALL: [Self; 6] = [
+        Self::InLc,
+        Self::PreEq,
+        Self::PostEq,
+        Self::PreFader,
+        Self::PostFader,
+        Self::SubGroup,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::InLc => "IN/LC",
+            Self::PreEq => "PreEQ",
+            Self::PostEq => "PostEQ",
+            Self::PreFader => "PreFdr",
+            Self::PostFader => "PostFdr",
+            Self::SubGroup => "SubGrp",
+        }
+    }
+}
+
+/// Per-channel send to one of the 16 Mix Buses.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BusSend {
+    pub on: bool,
+    /// Normalized fader taper `[0.0, 1.0]` (`0.75` = 0 dB)
+    pub level: f32,
+    /// Pan `[-1.0, 1.0]` (used for odd/even stereo bus pairs)
+    pub pan: f32,
+    pub tap: SendTapPoint,
+}
+
+impl BusSend {
+    pub fn default_for_bus(bus_idx: usize) -> Self {
+        let tap = if bus_idx < 8 {
+            SendTapPoint::PreFader
+        } else if bus_idx < 12 {
+            SendTapPoint::SubGroup
+        } else {
+            SendTapPoint::PostFader
+        };
+        Self {
+            on: bus_idx < 12,
+            level: 0.0,
+            pan: 0.0,
+            tap,
+        }
+    }
+}
+
+/// One of the 32 Input Channels of the X32 Compact.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InputChannel {
+    pub index: usize,
+    pub scribble: ScribbleStrip,
+    pub preamp: PreampConfig,
+    pub gate: GateConfig,
+    pub dynamics: DynamicsConfig,
+    pub eq: ParametricEq<4>,
+    pub insert: InsertConfig,
+    pub sends: [BusSend; 16],
+    /// Normalized fader position `[0.0, 1.0]` (`0.75` = 0.0 dB)
+    pub fader: f32,
+    pub mute: bool,
+    pub solo: bool,
+    /// Pan `[-1.0, 1.0]`
+    pub pan: f32,
+    /// Assigned to Main L/R stereo bus
+    pub main_st: bool,
+    /// Assigned to Main M/C mono bus
+    pub main_mono: bool,
+    pub mono_level: f32,
+    /// Bitmask for DCA groups 1..8 (bits 0..7)
+    pub dca_mask: u8,
+    /// Bitmask for Mute groups 1..6 (bits 0..5)
+    pub mute_group_mask: u8,
+    /// Stereo link with adjacent even/odd channel
+    pub stereo_link: bool,
+}
+
+impl InputChannel {
+    pub fn new(index: usize) -> Self {
+        let sends = std::array::from_fn(BusSend::default_for_bus);
+        Self {
+            index,
+            scribble: ScribbleStrip::new(format!("Ch {:02}", index + 1), ScribbleColor::Green),
+            preamp: PreampConfig::default(),
+            gate: GateConfig::default(),
+            dynamics: DynamicsConfig::default(),
+            eq: ParametricEq::<4>::default_4band(),
+            insert: InsertConfig::default(),
+            sends,
+            fader: 0.0,
+            mute: false,
+            solo: false,
+            pan: 0.0,
+            main_st: true,
+            main_mono: false,
+            mono_level: 0.75,
+            dca_mask: 0,
+            mute_group_mask: 0,
+            stereo_link: false,
+        }
+    }
+}
+
+/// One of the 8 Aux In channels (Aux 1-6 + USB L/R).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuxChannel {
+    pub index: usize,
+    pub scribble: ScribbleStrip,
+    pub trim_db: f32,
+    pub eq: ParametricEq<4>,
+    pub sends: [BusSend; 16],
+    pub fader: f32,
+    pub mute: bool,
+    pub solo: bool,
+    pub pan: f32,
+    pub main_st: bool,
+    pub main_mono: bool,
+    pub dca_mask: u8,
+    pub mute_group_mask: u8,
+}
+
+impl AuxChannel {
+    pub fn new(index: usize) -> Self {
+        let name = if index < 6 {
+            format!("Aux {}", index + 1)
+        } else if index == 6 {
+            "USB L".to_string()
+        } else {
+            "USB R".to_string()
+        };
+        Self {
+            index,
+            scribble: ScribbleStrip::new(name, ScribbleColor::Cyan),
+            trim_db: 0.0,
+            eq: ParametricEq::<4>::default_4band(),
+            sends: std::array::from_fn(BusSend::default_for_bus),
+            fader: 0.0,
+            mute: false,
+            solo: false,
+            pan: 0.0,
+            main_st: true,
+            main_mono: false,
+            dca_mask: 0,
+            mute_group_mask: 0,
+        }
+    }
+}
+
+/// One of the 4 Stereo FX Return channels (FX 1..4).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FxReturnChannel {
+    pub index: usize,
+    pub scribble: ScribbleStrip,
+    pub eq: ParametricEq<4>,
+    pub sends: [BusSend; 16],
+    pub fader: f32,
+    pub mute: bool,
+    pub solo: bool,
+    pub pan: f32,
+    pub main_st: bool,
+    pub dca_mask: u8,
+    pub mute_group_mask: u8,
+}
+
+impl FxReturnChannel {
+    pub fn new(index: usize) -> Self {
+        Self {
+            index,
+            scribble: ScribbleStrip::new(format!("FX {} Rtn", index + 1), ScribbleColor::Magenta),
+            eq: ParametricEq::<4>::default_4band(),
+            sends: std::array::from_fn(BusSend::default_for_bus),
+            fader: 0.0,
+            mute: false,
+            solo: false,
+            pan: 0.0,
+            main_st: true,
+            dca_mask: 0,
+            mute_group_mask: 0,
+        }
+    }
+}

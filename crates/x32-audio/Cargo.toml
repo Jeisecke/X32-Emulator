@@ -1,0 +1,13 @@
+[package]
+name = "x32-audio"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+x32-core = { path = "../x32-core" }
+x32-dsp = { path = "../x32-dsp" }
+symphonia.workspace = true
+libloading.workspace = true
+crossbeam-channel.workspace = true
+thiserror.workspace = true
+log.workspace = true

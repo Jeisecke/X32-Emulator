@@ -1,0 +1,7 @@
+[package]
+name = "x32-learn"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+x32-core = { path = "../x32-core" }

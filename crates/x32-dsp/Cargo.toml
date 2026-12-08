@@ -1,0 +1,9 @@
+[package]
+name = "x32-dsp"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+x32-core = { path = "../x32-core" }
+rustfft.workspace = true
+crossbeam-channel.workspace = true

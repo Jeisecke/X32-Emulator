@@ -1,0 +1,17 @@
+[package]
+name = "x32-app"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+x32-core = { path = "../x32-core" }
+x32-dsp = { path = "../x32-dsp" }
+x32-audio = { path = "../x32-audio" }
+x32-learn = { path = "../x32-learn" }
+eframe.workspace = true
+egui.workspace = true
+rfd.workspace = true
+serde_json.workspace = true
+crossbeam-channel.workspace = true
+log.workspace = true
+env_logger.workspace = true
