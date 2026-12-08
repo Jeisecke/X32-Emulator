@@ -42,61 +42,119 @@ impl DelayLine {
     }
 }
 
-/// Stereo Schroeder/Moorer/Modulated Reverb covering Hall, Vintage (EMT250), Plate, Room, Ambience, Gated.
+/// 8-channel Hadamard FDN Reverb with input allpass diffusion, stereo Early Reflections,
+/// frequency-dependent damping, and multi-phase LFO modulation.
+/// Covers Hall, Vintage (EMT250), Plate (EMT140), Vintage Room (Quantec QRS), Ambience, Gated.
 #[derive(Debug, Clone)]
 pub struct ReverbProcessor {
     pre_delay_l: DelayLine,
     pre_delay_r: DelayLine,
-    combs_l: [DelayLine; 4],
-    combs_r: [DelayLine; 4],
-    comb_damp_l: [f32; 4],
-    comb_damp_r: [f32; 4],
-    allpass_l: [DelayLine; 2],
-    allpass_r: [DelayLine; 2],
+    er_line_l: DelayLine,
+    er_line_r: DelayLine,
+    in_ap_l: [DelayLine; 4],
+    in_ap_r: [DelayLine; 4],
+    fdn_lines: [DelayLine; 8],
+    fdn_damp: [f32; 8],
+    fdn_dc_x: [f32; 8],
+    fdn_dc_y: [f32; 8],
     low_cut_l: Biquad,
     low_cut_r: Biquad,
-    lfo_phase: f32,
+    er_lp_l: f32,
+    er_lp_r: f32,
+    lfo_phase_a: f32,
+    lfo_phase_b: f32,
     gate_env: f32,
     gate_hold_samples: usize,
     gate_gain: f32,
 }
 
 impl ReverbProcessor {
-    const COMB_L_LEN: [usize; 4] = [1557, 1617, 1491, 1422];
-    const COMB_R_LEN: [usize; 4] = [1580, 1640, 1514, 1445];
-    const ALLPASS_L_LEN: [usize; 2] = [225, 556];
-    const ALLPASS_R_LEN: [usize; 2] = [248, 579];
+    /// Mutually prime, geometrically spaced 8-channel FDN base delay lengths (at 48 kHz).
+    const FDN_BASE_LEN: [f32; 8] = [
+        1087.0, 1277.0, 1481.0, 1723.0, 1997.0, 2311.0, 2677.0, 3089.0,
+    ];
+    /// 4-stage cascaded input allpass diffuser lengths (prime, L/R decorrelated).
+    const IN_AP_L_LEN: [usize; 4] = [149, 211, 307, 419];
+    const IN_AP_R_LEN: [usize; 4] = [157, 223, 317, 431];
+    /// Early-reflection tap times in milliseconds & gains (asymmetric stereo room pattern).
+    const ER_TAPS_L: [(f32, f32); 6] = [
+        (5.3, 0.72),
+        (11.7, -0.58),
+        (17.9, 0.48),
+        (24.3, -0.39),
+        (31.7, 0.31),
+        (39.1, -0.24),
+    ];
+    const ER_TAPS_R: [(f32, f32); 6] = [
+        (6.7, 0.70),
+        (13.1, -0.55),
+        (19.3, 0.46),
+        (26.9, -0.37),
+        (34.1, 0.29),
+        (41.9, -0.22),
+    ];
 
     pub fn new(sample_rate: f32) -> Self {
         let max_pre = (0.3 * sample_rate) as usize + 32;
-        // Allocate slightly larger comb buffers so modulated reads and size scaling never exceed bounds
-        let comb_cap = 2600;
+        let max_er = (0.08 * sample_rate) as usize + 64;
+        // Generous FDN buffer capacity for largest hall size + full modulation excursion
+        let fdn_cap = ((0.11 * sample_rate) as usize).max(4800);
+        let sr_scale = (sample_rate / 48_000.0).max(1.0);
         Self {
             pre_delay_l: DelayLine::new(max_pre),
             pre_delay_r: DelayLine::new(max_pre),
-            combs_l: [
-                DelayLine::new(comb_cap),
-                DelayLine::new(comb_cap),
-                DelayLine::new(comb_cap),
-                DelayLine::new(comb_cap),
-            ],
-            combs_r: [
-                DelayLine::new(comb_cap),
-                DelayLine::new(comb_cap),
-                DelayLine::new(comb_cap),
-                DelayLine::new(comb_cap),
-            ],
-            comb_damp_l: [0.0; 4],
-            comb_damp_r: [0.0; 4],
-            allpass_l: Self::ALLPASS_L_LEN.map(|l| DelayLine::new(l + 32)),
-            allpass_r: Self::ALLPASS_R_LEN.map(|l| DelayLine::new(l + 32)),
+            er_line_l: DelayLine::new(max_er),
+            er_line_r: DelayLine::new(max_er),
+            in_ap_l: Self::IN_AP_L_LEN.map(|l| DelayLine::new((l as f32 * sr_scale) as usize + 64)),
+            in_ap_r: Self::IN_AP_R_LEN.map(|l| DelayLine::new((l as f32 * sr_scale) as usize + 64)),
+            fdn_lines: std::array::from_fn(|_| DelayLine::new(fdn_cap)),
+            fdn_damp: [0.0; 8],
+            fdn_dc_x: [0.0; 8],
+            fdn_dc_y: [0.0; 8],
             low_cut_l: Biquad::default(),
             low_cut_r: Biquad::default(),
-            lfo_phase: 0.0,
+            er_lp_l: 0.0,
+            er_lp_r: 0.0,
+            lfo_phase_a: 0.0,
+            lfo_phase_b: 1.1,
             gate_env: 0.0,
             gate_hold_samples: 0,
             gate_gain: 0.0,
         }
+    }
+
+    #[inline]
+    fn hadamard8(x: [f32; 8]) -> [f32; 8] {
+        // Orthogonal 8x8 Walsh-Hadamard mixing matrix (1 / sqrt(8) = 0.35355339)
+        let a0 = x[0] + x[1];
+        let a1 = x[0] - x[1];
+        let a2 = x[2] + x[3];
+        let a3 = x[2] - x[3];
+        let a4 = x[4] + x[5];
+        let a5 = x[4] - x[5];
+        let a6 = x[6] + x[7];
+        let a7 = x[6] - x[7];
+
+        let b0 = a0 + a2;
+        let b2 = a0 - a2;
+        let b1 = a1 + a3;
+        let b3 = a1 - a3;
+        let b4 = a4 + a6;
+        let b6 = a4 - a6;
+        let b5 = a5 + a7;
+        let b7 = a5 - a7;
+
+        const S: f32 = 0.353_553_38;
+        [
+            (b0 + b4) * S,
+            (b1 + b5) * S,
+            (b2 + b6) * S,
+            (b3 + b7) * S,
+            (b0 - b4) * S,
+            (b1 - b5) * S,
+            (b2 - b6) * S,
+            (b3 - b7) * S,
+        ]
     }
 
     pub fn process_stereo(
@@ -120,73 +178,140 @@ impl ReverbProcessor {
         let pd_l = self.pre_delay_l.read_int(pre_samples.max(1));
         let pd_r = self.pre_delay_r.read_int(pre_samples.max(1));
 
-        // Topology tuning per X32 Reverb algorithm
+        // Topology tuning per X32 Reverb algorithm:
+        // (len_scale, decay_max, mod_max_ms, ap_fb, er_mix, tail_mix, damp_scale)
         let size = slot.rev_size.clamp(0.25, 1.35);
-        let (len_scale, decay_max, cross, mod_amt, ap_fb) = match slot.fx_type {
-            FxType::VintageReverb => (0.95 * (0.7 + 0.4 * size), 6.0, 0.30, slot.rev_mod_depth.clamp(0.0, 1.0) * 14.0, 0.55),
-            FxType::PlateReverb => (0.72 * (0.75 + 0.3 * size), 5.0, 0.35, slot.rev_mod_depth.clamp(0.0, 1.0) * 6.0, 0.62),
-            FxType::VintageRoom => (0.48 * (0.65 + 0.5 * size), 3.0, 0.22, slot.rev_mod_depth.clamp(0.0, 1.0) * 4.0, 0.48),
-            FxType::Ambience => (0.34 * (0.65 + 0.5 * size), 1.6, 0.40, slot.rev_mod_depth.clamp(0.0, 1.0) * 5.0, 0.45),
-            FxType::GatedReverb => (0.65 * (0.7 + 0.4 * size), 4.0, 0.32, 3.0, 0.58),
-            _ => (1.0 * (0.75 + 0.35 * size), 6.0, 0.25, slot.rev_mod_depth.clamp(0.0, 1.0) * 8.0, 0.50),
+        let mod_depth = slot.rev_mod_depth.clamp(0.0, 1.0);
+        let (len_scale, decay_max, mod_ms, ap_fb, er_mix, tail_mix, damp_scale) = match slot.fx_type {
+            // EMT 250: lush, rich vintage digital hall with generous pitch modulation
+            FxType::VintageReverb => (0.94 * (0.72 + 0.36 * size), 6.0, mod_depth * 2.1, 0.62, 0.14, 0.96, 0.90),
+            // EMT 140: dense, bright steel plate with immediate build-up and high diffusion
+            FxType::PlateReverb => (0.80 * (0.76 + 0.30 * size), 5.0, mod_depth * 1.4, 0.68, 0.08, 1.00, 1.10),
+            // Quantec QRS (Vintage Room): warm, organic studio room with prominent Early Reflections
+            // and wide, non-metallic 8-ch FDN tail (no tinny short-comb ringing)
+            FxType::VintageRoom => (0.72 * (0.68 + 0.44 * size), 3.2, mod_depth * 1.5, 0.56, 0.48, 0.76, 0.78),
+            // Ambience: natural close room reflections with soft short tail
+            FxType::Ambience => (0.56 * (0.68 + 0.42 * size), 1.8, mod_depth * 1.3, 0.52, 0.62, 0.56, 0.85),
+            // Gated Reverb: dense 80s drum chamber with envelope gate (rev_mod_depth acts as HOLD)
+            FxType::GatedReverb => (0.76 * (0.72 + 0.36 * size), 4.0, 0.45, 0.64, 0.22, 0.96, 0.95),
+            // Hall Reverb: spacious concert hall
+            _ => (1.02 * (0.74 + 0.36 * size), 6.0, mod_depth * 1.8, 0.60, 0.18, 0.96, 0.95),
         };
 
-        self.lfo_phase += (2.0 * PI * 0.85) / sample_rate;
-        if self.lfo_phase > 2.0 * PI {
-            self.lfo_phase -= 2.0 * PI;
+        // Early Reflections (essential for warm, realistic Vintage Room & Ambience)
+        self.er_line_l.push(pd_l);
+        self.er_line_r.push(pd_r);
+        let er_scale = (0.65 + 0.45 * size) * (sample_rate / 1000.0);
+        let mut er_l = 0.0_f32;
+        let mut er_r = 0.0_f32;
+        for &(ms, gain) in &Self::ER_TAPS_L {
+            er_l += self.er_line_l.read_frac((ms * er_scale).max(2.0)) * gain;
         }
-        let lfo_l = self.lfo_phase.sin();
-        let lfo_r = (self.lfo_phase + PI * 0.5).sin();
+        for &(ms, gain) in &Self::ER_TAPS_R {
+            er_r += self.er_line_r.read_frac((ms * er_scale).max(2.0)) * gain;
+        }
+        // Subtle stereo cross-reflection & warm room-wall absorption on ER
+        let er_raw_l = (er_l * 0.78 + er_r * 0.22) * 0.42;
+        let er_raw_r = (er_r * 0.78 + er_l * 0.22) * 0.42;
+        let er_lp_hz = (slot.rev_damp_hz * damp_scale * 1.15).clamp(1200.0, 16000.0);
+        let er_lp_a = (-2.0 * PI * er_lp_hz / sample_rate).exp();
+        self.er_lp_l = er_raw_l * (1.0 - er_lp_a) + self.er_lp_l * er_lp_a;
+        self.er_lp_r = er_raw_r * (1.0 - er_lp_a) + self.er_lp_r * er_lp_a;
 
-        let feed_l = pd_l * (1.0 - cross) + pd_r * cross;
-        let feed_r = pd_r * (1.0 - cross) + pd_l * cross;
+        // Dual incommensurate LFOs: rate and depth both respond smoothly to MOD
+        let lfo_rate_a = if slot.fx_type == FxType::GatedReverb {
+            0.75
+        } else {
+            0.45 + 1.35 * mod_depth
+        };
+        let lfo_rate_b = lfo_rate_a * 1.37;
+        self.lfo_phase_a += (2.0 * PI * lfo_rate_a) / sample_rate;
+        if self.lfo_phase_a > 2.0 * PI {
+            self.lfo_phase_a -= 2.0 * PI;
+        }
+        self.lfo_phase_b += (2.0 * PI * lfo_rate_b) / sample_rate;
+        if self.lfo_phase_b > 2.0 * PI {
+            self.lfo_phase_b -= 2.0 * PI;
+        }
+        let s_a = self.lfo_phase_a.sin();
+        let c_a = self.lfo_phase_a.cos();
+        let s_b = self.lfo_phase_b.sin();
+        let c_b = self.lfo_phase_b.cos();
+        let lfo_vec: [f32; 8] = [s_a, c_a, -s_a, -c_a, s_b, c_b, -s_b, -c_b];
 
-        let decay = slot.rev_decay_s.clamp(0.25, decay_max);
-        let damp_coeff = (-2.0 * PI * slot.rev_damp_hz.clamp(800.0, 18000.0) / sample_rate).exp();
-
-        let mut sum_l = 0.0_f32;
-        let mut sum_r = 0.0_f32;
+        // 4-stage cascaded input allpass diffusers (breaks up transients before the FDN tank)
+        let sr_scale = sample_rate / 48_000.0;
+        let ap_mod = (mod_ms * 0.001 * sample_rate) * 0.18;
+        let mut diff_l = pd_l * 0.85 + pd_r * 0.15;
+        let mut diff_r = pd_r * 0.85 + pd_l * 0.15;
         for i in 0..4 {
-            let base_l = (Self::COMB_L_LEN[i] as f32 * len_scale).clamp(120.0, 2500.0);
-            let mod_l = base_l + mod_amt * (if i % 2 == 0 { lfo_l } else { -lfo_r });
-            let rt_l = base_l / sample_rate;
-            let fb_l = 10.0_f32.powf(-3.0 * rt_l / decay).clamp(0.15, 0.93);
-            let tap_l = self.combs_l[i].read_frac(mod_l);
-            self.comb_damp_l[i] = tap_l * (1.0 - damp_coeff) + self.comb_damp_l[i] * damp_coeff;
-            self.combs_l[i].push(feed_l + self.comb_damp_l[i] * fb_l);
-            sum_l += tap_l;
+            let d_l = (Self::IN_AP_L_LEN[i] as f32 * sr_scale + ap_mod * lfo_vec[i]).max(4.0);
+            let buf_l = self.in_ap_l[i].read_frac(d_l);
+            let v_l = diff_l + buf_l * ap_fb;
+            self.in_ap_l[i].push(v_l);
+            diff_l = buf_l - v_l * ap_fb;
 
-            let base_r = (Self::COMB_R_LEN[i] as f32 * len_scale).clamp(120.0, 2500.0);
-            let mod_r = base_r + mod_amt * (if i % 2 == 0 { lfo_r } else { -lfo_l });
-            let rt_r = base_r / sample_rate;
-            let fb_r = 10.0_f32.powf(-3.0 * rt_r / decay).clamp(0.15, 0.93);
-            let tap_r = self.combs_r[i].read_frac(mod_r);
-            self.comb_damp_r[i] = tap_r * (1.0 - damp_coeff) + self.comb_damp_r[i] * damp_coeff;
-            self.combs_r[i].push(feed_r + self.comb_damp_r[i] * fb_r);
-            sum_r += tap_r;
+            let d_r = (Self::IN_AP_R_LEN[i] as f32 * sr_scale + ap_mod * lfo_vec[i + 4]).max(4.0);
+            let buf_r = self.in_ap_r[i].read_frac(d_r);
+            let v_r = diff_r + buf_r * ap_fb;
+            self.in_ap_r[i].push(v_r);
+            diff_r = buf_r - v_r * ap_fb;
         }
 
-        let mut ap_l = sum_l * 0.25;
-        let mut ap_r = sum_r * 0.25;
-        for i in 0..2 {
-            let buf_l = self.allpass_l[i].read_int(Self::ALLPASS_L_LEN[i] - 1);
-            let v_l = ap_l + buf_l * ap_fb;
-            self.allpass_l[i].push(v_l);
-            ap_l = buf_l - v_l * ap_fb;
+        // 8-channel modulated Hadamard FDN tank
+        let decay = slot.rev_decay_s.clamp(0.25, decay_max);
+        let damp_hz = (slot.rev_damp_hz * damp_scale).clamp(600.0, 18000.0);
+        let damp_coeff = (-2.0 * PI * damp_hz / sample_rate).exp();
+        let mod_samples = mod_ms * 0.001 * sample_rate;
+        let max_fdn_delay = (self.fdn_lines[0].buf.len() - 4) as f32;
 
-            let buf_r = self.allpass_r[i].read_int(Self::ALLPASS_R_LEN[i] - 1);
-            let v_r = ap_r + buf_r * ap_fb;
-            self.allpass_r[i].push(v_r);
-            ap_r = buf_r - v_r * ap_fb;
+        let mut taps = [0.0_f32; 8];
+        let mut damped = [0.0_f32; 8];
+        for i in 0..8 {
+            let base = (Self::FDN_BASE_LEN[i] * sr_scale * len_scale)
+                .clamp(160.0, max_fdn_delay - mod_samples - 4.0);
+            let d = (base + mod_samples * lfo_vec[i]).clamp(8.0, max_fdn_delay);
+            let tap = self.fdn_lines[i].read_frac(d);
+            taps[i] = tap;
+
+            // Per-line RT60 feedback gain + one-pole HF damping + subtle DC blocker
+            let rt = base / sample_rate;
+            let fb = 10.0_f32.powf(-3.0 * rt / decay).clamp(0.10, 0.96);
+            self.fdn_damp[i] = tap * (1.0 - damp_coeff) + self.fdn_damp[i] * damp_coeff;
+            let dc = self.fdn_damp[i] - self.fdn_dc_x[i] + 0.995 * self.fdn_dc_y[i];
+            self.fdn_dc_x[i] = self.fdn_damp[i];
+            self.fdn_dc_y[i] = dc;
+            damped[i] = dc * fb;
         }
 
-        let mut out_l = ap_l * 0.72;
-        let mut out_r = ap_r * 0.72;
+        let mixed = Self::hadamard8(damped);
+        let inject: [f32; 8] = [
+            diff_l,
+            diff_r,
+            -diff_l,
+            -diff_r,
+            diff_l * 0.85 + diff_r * 0.15,
+            diff_r * 0.85 + diff_l * 0.15,
+            -(diff_l * 0.85 + diff_r * 0.15),
+            -(diff_r * 0.85 + diff_l * 0.15),
+        ];
+        for i in 0..8 {
+            self.fdn_lines[i].push(inject[i] * 0.35 + mixed[i]);
+        }
+
+        // Orthogonal L/R stereo output tap vectors (decorrelated, mono-compatible)
+        let tail_l = (taps[0] - taps[1] + taps[2] - taps[3] + taps[4] - taps[5] + taps[6] - taps[7])
+            * 0.32;
+        let tail_r = (taps[0] + taps[1] - taps[2] - taps[3] + taps[4] + taps[5] - taps[6] - taps[7])
+            * 0.32;
+
+        let mut out_l = self.er_lp_l * er_mix + tail_l * tail_mix;
+        let mut out_r = self.er_lp_r * er_mix + tail_r * tail_mix;
 
         if slot.fx_type == FxType::GatedReverb {
             let level = in_l.abs().max(in_r.abs());
             self.gate_env = self.gate_env * 0.992 + level * 0.008;
-            let hold_len = ((0.05 + slot.rev_mod_depth.clamp(0.0, 1.0) * 0.40) * sample_rate) as usize;
+            let hold_len = ((0.05 + mod_depth * 0.40) * sample_rate) as usize;
             if self.gate_env > 0.004 {
                 self.gate_hold_samples = hold_len;
             } else if self.gate_hold_samples > 0 {

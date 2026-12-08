@@ -516,4 +516,96 @@ mod tests {
         assert!(gr_5khz > 6.0, "5 kHz in-band key must trigger >6 dB GR, got {gr_5khz}");
         assert!(gr_100hz < 0.5, "100 Hz out-of-band key must be rejected (<0.5 dB GR), got {gr_100hz}");
     }
+
+    #[test]
+    fn reverb_mod_knob_audibly_modulates_tail() {
+        use std::f32::consts::PI;
+        use x32_core::FxSlot;
+
+        for fx_type in [
+            FxType::VintageRoom,
+            FxType::HallReverb,
+            FxType::VintageReverb,
+            FxType::PlateReverb,
+        ] {
+            let run = |mod_depth: f32| -> Vec<f32> {
+                let mut slot = FxSlot::default_for_slot(0);
+                slot.fx_type = fx_type;
+                slot.rev_pre_delay_ms = 8.0;
+                slot.rev_decay_s = 1.2;
+                slot.rev_size = 0.7;
+                slot.rev_mod_depth = mod_depth;
+                slot.rev_damp_hz = 6500.0;
+
+                let mut proc_fx = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+                let mut out = Vec::with_capacity(16_000);
+                for i in 0..16_000 {
+                    let sig = if i < 2000 {
+                        0.5 * (2.0 * PI * 880.0 * (i as f32 / SAMPLE_RATE)).sin()
+                    } else {
+                        0.0
+                    };
+                    let (ol, _) = proc_fx.process_stereo(sig, sig, &slot, SAMPLE_RATE);
+                    out.push(ol);
+                }
+                out
+            };
+
+            let dry_mod = run(0.0);
+            let wet_mod = run(1.0);
+            let tail_rms = rms(&dry_mod[2400..12000]);
+            let diff: Vec<f32> = dry_mod[2400..12000]
+                .iter()
+                .zip(&wet_mod[2400..12000])
+                .map(|(a, b)| a - b)
+                .collect();
+            let diff_rms = rms(&diff);
+            assert!(
+                tail_rms > 0.01 && diff_rms > tail_rms * 0.5,
+                "{:?}: MOD=100% must audibly modulate the tail (tail_rms={tail_rms}, diff_rms={diff_rms})",
+                fx_type
+            );
+        }
+    }
+
+    #[test]
+    fn vintage_room_has_warm_decorrelated_non_runaway_tail() {
+        use x32_core::FxSlot;
+
+        let mut slot = FxSlot::default_for_slot(0);
+        slot.fx_type = FxType::VintageRoom;
+        slot.rev_pre_delay_ms = 8.0;
+        slot.rev_decay_s = 0.8;
+        slot.rev_size = 0.55;
+        slot.rev_mod_depth = 0.15;
+        slot.rev_damp_hz = 6500.0;
+
+        let mut proc_fx = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+        let mut out_l = Vec::with_capacity(48_000);
+        let mut out_r = Vec::with_capacity(48_000);
+        for i in 0..48_000 {
+            let imp = if i < 192 {
+                0.7 * (2.0 * std::f32::consts::PI * 440.0 * (i as f32 / SAMPLE_RATE)).sin()
+            } else {
+                0.0
+            };
+            let (l, r) = proc_fx.process_stereo(imp, imp, &slot, SAMPLE_RATE);
+            assert!(l.is_finite() && r.is_finite());
+            out_l.push(l);
+            out_r.push(r);
+        }
+
+        let early_rms = rms(&out_l[400..6000]);
+        let late_rms = rms(&out_l[36000..48000]);
+        let lr_diff: Vec<f32> = out_l[400..12000]
+            .iter()
+            .zip(&out_r[400..12000])
+            .map(|(a, b)| a - b)
+            .collect();
+        let lr_diff_rms = rms(&lr_diff);
+
+        assert!(early_rms > 0.005, "VintageRoom must produce audible early/tail energy, got {early_rms}");
+        assert!(late_rms < early_rms * 0.25, "VintageRoom tail must decay cleanly (early={early_rms}, late={late_rms})");
+        assert!(lr_diff_rms > early_rms * 0.3, "VintageRoom stereo output must be decorrelated (L!=R)");
+    }
 }
