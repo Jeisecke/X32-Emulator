@@ -113,14 +113,14 @@ pub fn x32_dial(
             response.mark_changed();
         }
     } else if response.hovered() {
-        let scroll = ui.input(|i| i.raw_scroll_delta.y);
-        if scroll.abs() > 0.1 {
+        let scale = crate::widgets::scroll_step_scale(ui.input(|i| i.raw_scroll_delta.y));
+        if scale != 0.0 {
             let fine = if ui.input(|i| i.modifiers.shift) {
                 0.25
             } else {
                 1.0
             };
-            t = (t + scroll.signum() * 0.025 * fine).clamp(0.0, 1.0);
+            t = (t + scale * 0.025 * fine).clamp(0.0, 1.0);
             *value = norm_to_val(t, min, max, logarithmic).clamp(min, max);
             response.mark_changed();
         }
@@ -236,9 +236,9 @@ pub fn x32_mini_fader(
         *value = (*value + (dy / travel) * fine).clamp(0.0, 1.0);
         response.mark_changed();
     } else if response.hovered() {
-        let scroll = ui.input(|i| i.raw_scroll_delta.y);
-        if scroll.abs() > 0.1 {
-            *value = (*value + scroll.signum() * 0.025).clamp(0.0, 1.0);
+        let scale = crate::widgets::scroll_step_scale(ui.input(|i| i.raw_scroll_delta.y));
+        if scale != 0.0 {
+            *value = (*value + scale * 0.025).clamp(0.0, 1.0);
             response.mark_changed();
         }
     }
@@ -298,9 +298,9 @@ pub fn x32_geq_fader(ui: &mut Ui, value_db: &mut f32, width: f32, height: f32) -
         *value_db = (*value_db + (dy / travel) * 30.0 * fine).clamp(-15.0, 15.0);
         response.mark_changed();
     } else if response.hovered() {
-        let scroll = ui.input(|i| i.raw_scroll_delta.y);
-        if scroll.abs() > 0.1 {
-            *value_db = (*value_db + scroll.signum() * 0.5).clamp(-15.0, 15.0);
+        let scale = crate::widgets::scroll_step_scale(ui.input(|i| i.raw_scroll_delta.y));
+        if scale != 0.0 {
+            *value_db = (*value_db + scale * 0.5).clamp(-15.0, 15.0);
             response.mark_changed();
         }
     }
@@ -379,9 +379,9 @@ pub fn x32_compact_bar(
             response.mark_changed();
         }
     } else if response.hovered() {
-        let scroll = ui.input(|i| i.raw_scroll_delta.y);
-        if scroll.abs() > 0.1 {
-            t = (t + scroll.signum() * 0.025).clamp(0.0, 1.0);
+        let scale = crate::widgets::scroll_step_scale(ui.input(|i| i.raw_scroll_delta.y));
+        if scale != 0.0 {
+            t = (t + scale * 0.025).clamp(0.0, 1.0);
             *value = norm_to_val(t, min, max, logarithmic).clamp(min, max);
             response.mark_changed();
         }
@@ -451,9 +451,9 @@ pub fn rotary_knob(
             response.mark_changed();
         }
     } else if response.hovered() {
-        let scroll = ui.input(|i| i.raw_scroll_delta.y);
-        if scroll.abs() > 0.1 {
-            let step = scroll.signum() * span * 0.025;
+        let scale = crate::widgets::scroll_step_scale(ui.input(|i| i.raw_scroll_delta.y));
+        if scale != 0.0 {
+            let step = scale * span * 0.025;
             *value = (*value + step).clamp(min, max);
             response.mark_changed();
         }
@@ -525,12 +525,23 @@ pub fn discrete_knob(
         response.mark_changed();
     } else if response.hovered() {
         let scroll = ui.input(|i| i.raw_scroll_delta.y);
-        if scroll > 0.1 && *index < max_idx {
-            *index += 1;
-            response.mark_changed();
-        } else if scroll < -0.1 && *index > 0 {
-            *index -= 1;
-            response.mark_changed();
+        if scroll.abs() > 0.05 {
+            accum += scroll;
+            const SCROLL_PER_STEP: f32 = 24.0;
+            while accum >= SCROLL_PER_STEP {
+                accum -= SCROLL_PER_STEP;
+                if *index < max_idx {
+                    *index += 1;
+                    response.mark_changed();
+                }
+            }
+            while accum <= -SCROLL_PER_STEP {
+                accum += SCROLL_PER_STEP;
+                if *index > 0 {
+                    *index -= 1;
+                    response.mark_changed();
+                }
+            }
         }
     }
 

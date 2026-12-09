@@ -176,7 +176,13 @@ pub fn load_multitrack_folder(dir: &Path, split_stereo: bool) -> Result<Vec<Audi
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?
         .filter_map(|e| e.ok().map(|entry| entry.path()))
         .filter(|p| {
+            let not_hidden = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| !n.starts_with('.'))
+                .unwrap_or(false);
             p.is_file()
+                && not_hidden
                 && p.extension()
                     .and_then(|e| e.to_str())
                     .map(|ext| {

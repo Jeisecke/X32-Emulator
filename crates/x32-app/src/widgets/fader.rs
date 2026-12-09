@@ -39,14 +39,14 @@ pub fn motorized_fader(
             }
         }
     } else if response.hovered() {
-        let scroll = ui.input(|i| i.raw_scroll_delta.y);
-        if scroll.abs() > 0.1 {
+        let scale = crate::widgets::scroll_step_scale(ui.input(|i| i.raw_scroll_delta.y));
+        if scale != 0.0 {
             let step = if ui.input(|i| i.modifiers.shift) {
                 0.005
             } else {
                 0.025
             };
-            *target_val = (*target_val + scroll.signum() * step).clamp(0.0, 1.0);
+            *target_val = (*target_val + scale * step).clamp(0.0, 1.0);
             anim_val = *target_val;
             response.mark_changed();
         }

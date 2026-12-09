@@ -37,7 +37,8 @@ X32-Emulator/
     │       ├── lib.rs          # Re-Exports & WAV-Decoder-/Resampling-Tests
     │       ├── decoder.rs      # symphonia WAV/MP3/FLAC Decoder + 48 kHz Linear-Resampler
     │       ├── transport.rs    # MultitrackTransport & lock-free TransportAudioProvider + Testsignal
-    │       └── backend.rs      # AudioBackend Trait, PulseSimpleBackend (libloading), NullAudioBackend
+    │       ├── coreaudio.rs    # Natives macOS CoreAudio-Backend (AudioToolbox / DefaultOutput AudioUnit)
+    │       └── backend.rs      # AudioBackend Trait, CoreAudio/PulseSimple Dispatch, NullAudioBackend
     ├── x32-learn/              # Interaktiver Lernmodus & Live-Validierung
     │   ├── Cargo.toml
     │   └── src/
@@ -69,5 +70,7 @@ X32-Emulator/
 
 ## Wichtige Design-Konventionen
 - **Abtastrate & Blockgröße**: Fest auf `48_000.0 Hz` und `128 Samples` (~2.67 ms pro Block).
-- **Audio-Backend unter Linux**: `libpulse-simple.so.0` wird dynamisch über `libloading` eingebunden, sodass keine `-dev`-Header-Pakete benötigt werden.
+- **Audio-Backends**:
+  - **macOS**: Natives `AudioToolbox.framework` (`CoreAudioBackend` über `DefaultOutput` AudioUnit, automatisch auf Standard-Ausgabegerät & Hardware-Samplerate angepasst).
+  - **Linux**: `libpulse-simple.so.0` wird dynamisch über `libloading` eingebunden, sodass keine `-dev`-Header-Pakete benötigt werden.
 - **Zustands-Synchronisation**: UI hält die autoritative Kopie von `ConsoleState` und `PatchbayState` und sendet Änderungen über einen bounded `crossbeam_channel` an `DspEngine`; `DspEngine` sendet ~45x/s `MeterSnapshot` zurück.

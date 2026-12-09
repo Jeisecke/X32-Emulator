@@ -24,9 +24,10 @@ Ein nativer **Desktop-Emulator für das Behringer X32 Compact** Digitalmischpult
 
 ## Voraussetzungen & Starten
 
-### Voraussetzungen (Linux)
+### Voraussetzungen (Linux & macOS)
 - Rust & Cargo (getestet mit Rust `1.94.1`)
-- Laufendes PipeWire / PulseAudio (`libpulse-simple.so.0` — keine `-dev`-Pakete nötig!) sowie OpenGL/X11/Wayland-Laufzeitbibliotheken.
+- **macOS:** Natives **CoreAudio** (`AudioToolbox.framework`, automatisch über `DefaultOutput` AudioUnit inkl. Samplerate-Konvertierung — keine Zusatzpakete nötig!).
+- **Linux:** Laufendes PipeWire / PulseAudio (`libpulse-simple.so.0` — keine `-dev`-Pakete nötig!) sowie OpenGL/X11/Wayland-Laufzeitbibliotheken.
 
 ### Bauen, Testen & Starten
 ```bash

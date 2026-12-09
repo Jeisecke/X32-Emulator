@@ -250,19 +250,33 @@ impl Drop for NullAudioBackend {
     }
 }
 
-/// Attempts to start `PulseSimpleBackend`, falling back gracefully to `NullAudioBackend`.
+/// Attempts to start the native audio backend (CoreAudio on macOS, PulseAudio/PipeWire on Linux),
+/// falling back gracefully to `NullAudioBackend`.
 pub fn start_best_audio_backend(
     engine: DspEngine,
     provider: Box<dyn MultitrackFrameProvider>,
 ) -> (Box<dyn AudioBackend>, Option<String>) {
-    // PulseSimpleBackend::start consumes engine/provider on Ok, so construct Null fallback only on Err?
-    // To allow clean fallback without losing ownership, check library & connection first or spawn via helper.
-    match try_pulse_or_null(engine, provider) {
-        Ok(b) => (Box::new(b), None),
-        Err((null_b, reason)) => (Box::new(null_b), Some(reason)),
+    #[cfg(target_os = "macos")]
+    {
+        match crate::coreaudio::CoreAudioBackend::start(engine, provider) {
+            Ok(b) => (Box::new(b), None),
+            Err((engine, provider, reason)) => {
+                warn!("CoreAudio fehlgeschlagen ({reason}) – starte im stummen Modus.");
+                (Box::new(NullAudioBackend::start(engine, provider)), Some(reason))
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        match try_pulse_or_null(engine, provider) {
+            Ok(b) => (Box::new(b), None),
+            Err((null_b, reason)) => (Box::new(null_b), Some(reason)),
+        }
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn try_pulse_or_null(
     engine: DspEngine,
     provider: Box<dyn MultitrackFrameProvider>,
@@ -296,6 +310,7 @@ fn try_pulse_or_null(
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn probe_pulse_connection() -> Result<(), String> {
     let lib = unsafe { Library::new("libpulse-simple.so.0") }
         .map_err(|e| format!("libpulse-simple.so.0 Fehler: {e}"))?;

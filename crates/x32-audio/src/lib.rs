@@ -1,8 +1,12 @@
 pub mod backend;
+#[cfg(target_os = "macos")]
+pub mod coreaudio;
 pub mod decoder;
 pub mod transport;
 
 pub use backend::{start_best_audio_backend, AudioBackend, NullAudioBackend, PulseSimpleBackend};
+#[cfg(target_os = "macos")]
+pub use coreaudio::CoreAudioBackend;
 pub use decoder::{load_audio_file, load_multitrack_folder, resample_linear, AudioStem, DecodeError};
 pub use transport::{MultitrackTransport, TransportAudioProvider};
 
@@ -67,5 +71,48 @@ mod tests {
         prov.fill_stage_block(&mut buf);
         let energy: f32 = buf[0].iter().map(|x| x * x).sum();
         assert!(energy > 0.01);
+    }
+
+    #[test]
+    fn load_multitrack_folder_ignores_macos_hidden_files() {
+        let dir = std::env::temp_dir().join("x32_emu_test_folder_hidden");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        write_test_wav_44100(&dir.join("01_Kick.wav"), 110.0, 0.1);
+        // Simulate a macOS AppleDouble resource fork file that ends in .wav
+        std::fs::write(dir.join("._01_Kick.wav"), b"not a real wav").unwrap();
+
+        let stems = load_multitrack_folder(&dir, false).expect("folder should load");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(stems.len(), 1);
+        assert_eq!(stems[0].name, "01_Kick");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn coreaudio_backend_starts_and_stops_cleanly() {
+        use x32_core::{ConsoleState, MeterSnapshot, PatchbayState};
+        use x32_dsp::DspEngine;
+
+        let (_cmd_tx, cmd_rx) = crossbeam_channel::bounded(16);
+        let (meter_tx, _meter_rx) = crossbeam_channel::bounded::<MeterSnapshot>(16);
+        let engine = DspEngine::new(
+            ConsoleState::default(),
+            PatchbayState::default(),
+            cmd_rx,
+            meter_tx,
+        );
+        let provider = Box::new(x32_dsp::SilentProvider);
+
+        let (mut backend, warning) = start_best_audio_backend(engine, provider);
+        if warning.is_none() {
+            assert!(backend.is_live(), "CoreAudio backend should report live");
+            assert_eq!(backend.backend_name(), "CoreAudio (48 kHz)");
+        }
+
+        backend.stop();
+        assert!(!backend.is_live());
     }
 }

@@ -2223,10 +2223,10 @@ fn render_geq_faceplate(
             changed = true;
         }
     } else if resp.hovered() {
-        let scroll = ui.input(|i| i.raw_scroll_delta.y);
-        if scroll.abs() > 0.1 {
+        let scale = crate::widgets::scroll_step_scale(ui.input(|i| i.raw_scroll_delta.y));
+        if scale != 0.0 {
             *geq_band = hovered_band;
-            let step = scroll.signum() * 0.5;
+            let step = scale * 0.5;
             if edit_ch_b {
                 slot.geq_right[hovered_band] = (slot.geq_right[hovered_band] + step).clamp(-15.0, 15.0);
             } else {

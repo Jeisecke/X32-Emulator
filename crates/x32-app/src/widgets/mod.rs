@@ -9,3 +9,12 @@ pub use knob::{discrete_knob, rotary_knob, x32_compact_bar, x32_dial, x32_mini_f
 pub use led_button::{led_button, LedColor};
 pub use meter::{gr_meter_vertical, level_meter_vertical};
 pub use scribble::scribble_strip;
+
+/// Converts `raw_scroll_delta.y` into a proportional step multiplier that works smoothly
+/// with both discrete mouse wheels (~40 px/notch) and continuous macOS trackpads.
+pub fn scroll_step_scale(raw_scroll_y: f32) -> f32 {
+    if raw_scroll_y.abs() <= 0.05 {
+        return 0.0;
+    }
+    (raw_scroll_y / 40.0).clamp(-2.0, 2.0)
+}
