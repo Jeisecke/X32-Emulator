@@ -20,7 +20,7 @@ X32-Emulator/
     │       ├── fx.rs           # FxRack (8 Slots), FxCategory, 33 FxType-Varianten (32 FX + Bypass), ISO_31_BANDS_HZ
     │       ├── routing.rs      # InputBlockSource, OutputBlockSource, XlrOutBlockSource, Out 1-16, P16, AES50, Monitor/Osc
     │       ├── patchbay.rs     # JackId, Cable, CableKind, MicType, PatchbayState, ListenPoint
-    │       ├── scene.rs        # Scene, ShowFile (JSON), ChannelPreset, initialize_console()
+    │       ├── scene.rs        # Scene, RecallSafes, ShowFile (JSON), ChannelPreset, initialize_console()
     │       └── meters.rs       # MeterSnapshot (Peak/GR-Pegel, Live-FX-I/O & GR-Meter, 31-Band RTA)
     ├── x32-dsp/                # Lock-free 48 kHz Echtzeit-DSP-Engine
     │   ├── Cargo.toml
@@ -51,18 +51,18 @@ X32-Emulator/
             ├── app.rs          # X32EmulatorApp (Top-Bar, Hörpunkt, Audio/DSP-Sync, Show Save/Load)
             ├── widgets/
             │   ├── mod.rs
-            │   ├── fader.rs    # 100mm Motorfader (responsiv) mit Lerp-Animation & Doppelklick-Unity
-            │   ├── knob.rs     # LED-Kranz-Encoder (`rotary_knob`, `discrete_knob`) & X32-Edit Regler (`x32_dial`, `x32_mini_fader`, `x32_geq_fader`, `x32_compact_bar`)
-            │   ├── led_button.rs # Hinterleuchtete X32-Taster (inkl. Blinken)
-            │   ├── meter.rs    # Segmentierte LED-Pegel- & Gain-Reduction-Meter
-            │   └── scribble.rs # Farbige X32-LCD-Scribble-Strips
+            │   ├── fader.rs    # 100mm Motorfader mit dB-Skala, 3D-Kappe, Live-Drag-HUD & Doppelklick-Unity
+            │   ├── knob.rs     # 13-LED-Kranz-Encoder (`rotary_knob`, `rotary_knob_bipolar`), TFT-Plain-Encoder (`rotary_knob_hardware_plain`) & X32-Edit Regler
+            │   ├── led_button.rs # Hinterleuchtete X32-Gummi-Taster mit Glow & Druck-Feedback
+            │   ├── meter.rs    # Segmentierte LED-Meter mit Peak-Hold, Kanal-Status-LEDs & TFT Main L/R + M/C Meter-Bridge
+            │   └── scribble.rs # Farbige X32-LCD-Scribble-Strips inkl. Glyphen & DCA/MG-Badges
             └── views/
                 ├── mod.rs
-                ├── console.rs    # Hart-partitionierte X32 Compact Oberfläche (durchgängige VIEW-Taster, 8 FX-Return L/R Fader, Sends on Fader)
+                ├── console.rs    # 4-Zonen X32 Compact Hardware-Oberfläche (Monitor/USB-Bar, grüne/amber Layer, CLR SOLO, SCENES UNDO/GO, anpassbare ASSIGN 1-8 + Tap Tempo, 2x3 Mute Groups)
                 ├── fx_help.rs    # Ausführliche deutsche FX-Guides (FxGuide für Browser) & Hover-Erklärungen für alle 32 FX, Regler & 31 GEQ-Bänder
                 ├── fx_presets.rs # Werkspresets (Standard/Init + Live-Mixing-Presets) für alle 32 FX-Effekte & Bypass
                 ├── fx_rack.rs    # Skeuomorphe 19"-Effects-Rack-Ansicht (2x4 Rack, Such-Browser, Presets, 1-reihiger 31-Band GEQ/TruEQ, Live-Visualisierer, duplikationsfreie Bottom-Encoder)
-                ├── tft_screen.rs # X32 Firmware 4.x / X32-Edit 4.4 7" TFT-Display (240pt EQ + RTA-Spektrum, gerahmtes Comp/Gate+Sidechain, Channel-Presets, duplikationsfreie Encoder)
+                ├── tft_screen.rs # X32 Firmware 4.x 7" TFT-Display (permanente L/R+M/C Meter-Bridge, Uhr/Statusbar, Signal-Flow-Home + Busses-Stack, 240pt EQ + RTA, duplikationsfreie Plain-Encoder)
                 ├── patchbay.rs   # Exakt ausgerichtetes Raster-Patchbay + Kompakte Patch-Matrix ohne Überlauf
                 ├── transport.rs  # Multitrack-Datei-/Ordner-Loader & Transportleiste
                 └── tutor.rs      # Dockbare Lernmodus-Seitenleiste

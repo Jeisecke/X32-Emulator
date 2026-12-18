@@ -55,10 +55,13 @@ pub struct ReverbProcessor {
     in_ap_r: [DelayLine; 4],
     fdn_lines: [DelayLine; 8],
     fdn_damp: [f32; 8],
+    fdn_lo: [f32; 8],
     fdn_dc_x: [f32; 8],
     fdn_dc_y: [f32; 8],
     low_cut_l: Biquad,
     low_cut_r: Biquad,
+    hi_cut_l: Biquad,
+    hi_cut_r: Biquad,
     er_lp_l: f32,
     er_lp_r: f32,
     lfo_phase_a: f32,
@@ -66,6 +69,7 @@ pub struct ReverbProcessor {
     gate_env: f32,
     gate_hold_samples: usize,
     gate_gain: f32,
+    noise_state: u32,
 }
 
 impl ReverbProcessor {
@@ -96,7 +100,7 @@ impl ReverbProcessor {
 
     pub fn new(sample_rate: f32) -> Self {
         let max_pre = (0.3 * sample_rate) as usize + 32;
-        let max_er = (0.08 * sample_rate) as usize + 64;
+        let max_er = (0.26 * sample_rate) as usize + 64;
         // Generous FDN buffer capacity for largest hall size + full modulation excursion
         let fdn_cap = ((0.11 * sample_rate) as usize).max(4800);
         let sr_scale = (sample_rate / 48_000.0).max(1.0);
@@ -109,10 +113,13 @@ impl ReverbProcessor {
             in_ap_r: Self::IN_AP_R_LEN.map(|l| DelayLine::new((l as f32 * sr_scale) as usize + 64)),
             fdn_lines: std::array::from_fn(|_| DelayLine::new(fdn_cap)),
             fdn_damp: [0.0; 8],
+            fdn_lo: [0.0; 8],
             fdn_dc_x: [0.0; 8],
             fdn_dc_y: [0.0; 8],
             low_cut_l: Biquad::default(),
             low_cut_r: Biquad::default(),
+            hi_cut_l: Biquad::default(),
+            hi_cut_r: Biquad::default(),
             er_lp_l: 0.0,
             er_lp_r: 0.0,
             lfo_phase_a: 0.0,
@@ -120,6 +127,7 @@ impl ReverbProcessor {
             gate_env: 0.0,
             gate_hold_samples: 0,
             gate_gain: 0.0,
+            noise_state: 0x1234_5678,
         }
     }
 
@@ -165,9 +173,9 @@ impl ReverbProcessor {
         sample_rate: f32,
     ) -> (f32, f32) {
         self.low_cut_l
-            .update(EqMode::LCut, slot.rev_low_cut_hz.clamp(20.0, 600.0), 0.0, 0.707, sample_rate);
+            .update(EqMode::LCut, slot.rev_low_cut_hz.clamp(10.0, 600.0), 0.0, 0.707, sample_rate);
         self.low_cut_r
-            .update(EqMode::LCut, slot.rev_low_cut_hz.clamp(20.0, 600.0), 0.0, 0.707, sample_rate);
+            .update(EqMode::LCut, slot.rev_low_cut_hz.clamp(10.0, 600.0), 0.0, 0.707, sample_rate);
 
         let x_l = self.low_cut_l.process(in_l);
         let x_r = self.low_cut_r.process(in_r);
@@ -178,42 +186,125 @@ impl ReverbProcessor {
         let pd_l = self.pre_delay_l.read_int(pre_samples.max(1));
         let pd_r = self.pre_delay_r.read_int(pre_samples.max(1));
 
+        let is_vroom = slot.fx_type == FxType::VintageRoom;
+        let is_vrev = slot.fx_type == FxType::VintageReverb;
+        let vroom_freeze = is_vroom && slot.vroom_freeze;
+        let vroom_size_norm = ((slot.vroom_size - 2.0) / 98.0).clamp(0.0, 1.0);
+        let vroom_dens_norm = ((slot.vroom_density - 1.0) / 29.0).clamp(0.0, 1.0);
+        let vroom_er_gain = (slot.vroom_er_level / 100.0).clamp(0.0, 1.0);
+
         // Topology tuning per X32 Reverb algorithm:
         // (len_scale, decay_max, mod_max_ms, ap_fb, er_mix, tail_mix, damp_scale)
         let size = slot.rev_size.clamp(0.25, 1.35);
         let mod_depth = slot.rev_mod_depth.clamp(0.0, 1.0);
-        let (len_scale, decay_max, mod_ms, ap_fb, er_mix, tail_mix, damp_scale) = match slot.fx_type {
-            // EMT 250: lush, rich vintage digital hall with generous pitch modulation
-            FxType::VintageReverb => (0.94 * (0.72 + 0.36 * size), 6.0, mod_depth * 2.1, 0.62, 0.14, 0.96, 0.90),
-            // EMT 140: dense, bright steel plate with immediate build-up and high diffusion
-            FxType::PlateReverb => (0.80 * (0.76 + 0.30 * size), 5.0, mod_depth * 1.4, 0.68, 0.08, 1.00, 1.10),
-            // Quantec QRS (Vintage Room): warm, organic studio room with prominent Early Reflections
-            // and wide, non-metallic 8-ch FDN tail (no tinny short-comb ringing)
-            FxType::VintageRoom => (0.72 * (0.68 + 0.44 * size), 3.2, mod_depth * 1.5, 0.56, 0.48, 0.76, 0.78),
-            // Ambience: natural close room reflections with soft short tail
-            FxType::Ambience => (0.56 * (0.68 + 0.42 * size), 1.8, mod_depth * 1.3, 0.52, 0.62, 0.56, 0.85),
-            // Gated Reverb: dense 80s drum chamber with envelope gate (rev_mod_depth acts as HOLD)
-            FxType::GatedReverb => (0.76 * (0.72 + 0.36 * size), 4.0, 0.45, 0.64, 0.22, 0.96, 0.95),
-            // Hall Reverb: spacious concert hall
-            _ => (1.02 * (0.74 + 0.36 * size), 6.0, mod_depth * 1.8, 0.60, 0.18, 0.96, 0.95),
-        };
+        let (len_scale, decay_min, decay_max, mod_ms, ap_fb, er_mix, tail_mix, damp_scale) =
+            match slot.fx_type {
+                // EMT 250: lush, rich vintage digital hall with generous pitch modulation
+                FxType::VintageReverb => (
+                    0.94 * (0.72 + 0.36 * size),
+                    0.25,
+                    6.0,
+                    mod_depth * 2.1,
+                    0.62,
+                    0.14,
+                    0.96,
+                    0.90,
+                ),
+                // EMT 140: dense, bright steel plate with immediate build-up and high diffusion
+                FxType::PlateReverb => (
+                    0.80 * (0.76 + 0.30 * size),
+                    0.25,
+                    5.0,
+                    mod_depth * 1.4,
+                    0.68,
+                    0.08,
+                    1.00,
+                    1.10,
+                ),
+                // Quantec QRS (Vintage Room): Layer 1 & Layer 2 hardware controls
+                FxType::VintageRoom => (
+                    0.55 + 0.60 * vroom_size_norm,
+                    0.10,
+                    20.0,
+                    mod_depth * 1.5,
+                    0.35 + 0.37 * vroom_dens_norm,
+                    if vroom_freeze { 0.0 } else { 0.90 * vroom_er_gain },
+                    0.78,
+                    0.85,
+                ),
+                // Ambience: natural close room reflections with soft short tail
+                FxType::Ambience => (
+                    0.56 * (0.68 + 0.42 * size),
+                    0.25,
+                    1.8,
+                    mod_depth * 1.3,
+                    0.52,
+                    0.62,
+                    0.56,
+                    0.85,
+                ),
+                // Gated Reverb: dense 80s drum chamber with envelope gate (rev_mod_depth acts as HOLD)
+                FxType::GatedReverb => (
+                    0.76 * (0.72 + 0.36 * size),
+                    0.25,
+                    4.0,
+                    0.45,
+                    0.64,
+                    0.22,
+                    0.96,
+                    0.95,
+                ),
+                // Hall Reverb: spacious concert hall
+                _ => (
+                    1.02 * (0.74 + 0.36 * size),
+                    0.25,
+                    6.0,
+                    mod_depth * 1.8,
+                    0.60,
+                    0.18,
+                    0.96,
+                    0.95,
+                ),
+            };
 
         // Early Reflections (essential for warm, realistic Vintage Room & Ambience)
         self.er_line_l.push(pd_l);
         self.er_line_r.push(pd_r);
-        let er_scale = (0.65 + 0.45 * size) * (sample_rate / 1000.0);
+        let ms_to_samp = sample_rate / 1000.0;
+        let er_scale = if is_vroom {
+            (0.60 + 0.40 * vroom_size_norm) * ms_to_samp
+        } else {
+            (0.65 + 0.45 * size) * ms_to_samp
+        };
+        let er_off_l = if is_vroom {
+            slot.vroom_er_l_ms.clamp(0.0, 200.0) * ms_to_samp
+        } else {
+            0.0
+        };
+        let er_off_r = if is_vroom {
+            slot.vroom_er_r_ms.clamp(0.0, 200.0) * ms_to_samp
+        } else {
+            0.0
+        };
+        let max_er_d = (self.er_line_l.buf.len() - 4) as f32;
         let mut er_l = 0.0_f32;
         let mut er_r = 0.0_f32;
         for &(ms, gain) in &Self::ER_TAPS_L {
-            er_l += self.er_line_l.read_frac((ms * er_scale).max(2.0)) * gain;
+            let d = (er_off_l + ms * er_scale).clamp(2.0, max_er_d);
+            er_l += self.er_line_l.read_frac(d) * gain;
         }
         for &(ms, gain) in &Self::ER_TAPS_R {
-            er_r += self.er_line_r.read_frac((ms * er_scale).max(2.0)) * gain;
+            let d = (er_off_r + ms * er_scale).clamp(2.0, max_er_d);
+            er_r += self.er_line_r.read_frac(d) * gain;
         }
         // Subtle stereo cross-reflection & warm room-wall absorption on ER
         let er_raw_l = (er_l * 0.78 + er_r * 0.22) * 0.42;
         let er_raw_r = (er_r * 0.78 + er_l * 0.22) * 0.42;
-        let er_lp_hz = (slot.rev_damp_hz * damp_scale * 1.15).clamp(1200.0, 16000.0);
+        let er_lp_hz = if is_vroom {
+            slot.vroom_hi_cut_hz.clamp(10_000.0, 20_000.0).min(12_000.0)
+        } else {
+            (slot.rev_damp_hz * damp_scale * 1.15).clamp(1200.0, 16000.0)
+        };
         let er_lp_a = (-2.0 * PI * er_lp_hz / sample_rate).exp();
         self.er_lp_l = er_raw_l * (1.0 - er_lp_a) + self.er_lp_l * er_lp_a;
         self.er_lp_r = er_raw_r * (1.0 - er_lp_a) + self.er_lp_r * er_lp_a;
@@ -259,9 +350,37 @@ impl ReverbProcessor {
         }
 
         // 8-channel modulated Hadamard FDN tank
-        let decay = slot.rev_decay_s.clamp(0.25, decay_max);
-        let damp_hz = (slot.rev_damp_hz * damp_scale).clamp(600.0, 18000.0);
+        const EMT_DECAY_S: [f32; 16] = [
+            0.4, 0.6, 0.8, 1.0, 1.2, 1.5, 1.8, 2.0, 2.2, 2.5, 2.8, 3.0, 3.3, 3.6, 4.0, 4.5,
+        ];
+        let decay = if is_vrev {
+            EMT_DECAY_S[(slot.vrev_decay_idx as usize).min(15)]
+        } else {
+            slot.rev_decay_s.clamp(decay_min, decay_max)
+        };
+        const LO_MULTS: [f32; 4] = [0.5, 1.0, 1.5, 2.0];
+        const HI_MULTS: [f32; 4] = [0.25, 0.33, 0.5, 1.0];
+        let lo_mult = if is_vroom {
+            LO_MULTS[(slot.vroom_lo_mult_idx as usize).min(3)]
+        } else if is_vrev {
+            LO_MULTS[(slot.vrev_lo_mult_idx as usize).min(3)]
+        } else {
+            1.0
+        };
+        let hi_mult = if is_vroom {
+            HI_MULTS[(slot.vroom_hi_mult_idx as usize).min(3)]
+        } else if is_vrev {
+            HI_MULTS[(slot.vrev_hi_mult_idx as usize).min(3)]
+        } else {
+            1.0
+        };
+        let damp_hz = if is_vroom || is_vrev {
+            (2200.0 + hi_mult * 11_800.0).clamp(1800.0, 14_000.0)
+        } else {
+            (slot.rev_damp_hz * damp_scale).clamp(600.0, 18000.0)
+        };
         let damp_coeff = (-2.0 * PI * damp_hz / sample_rate).exp();
+        let lo_xover_coeff = (-2.0 * PI * 300.0 / sample_rate).exp();
         let mod_samples = mod_ms * 0.001 * sample_rate;
         let max_fdn_delay = (self.fdn_lines[0].buf.len() - 4) as f32;
 
@@ -274,17 +393,36 @@ impl ReverbProcessor {
             let tap = self.fdn_lines[i].read_frac(d);
             taps[i] = tap;
 
-            // Per-line RT60 feedback gain + one-pole HF damping + subtle DC blocker
+            // Per-line RT60 feedback gain + one-pole HF damping + DC blocker
             let rt = base / sample_rate;
-            let fb = 10.0_f32.powf(-3.0 * rt / decay).clamp(0.10, 0.96);
-            self.fdn_damp[i] = tap * (1.0 - damp_coeff) + self.fdn_damp[i] * damp_coeff;
-            let dc = self.fdn_damp[i] - self.fdn_dc_x[i] + 0.995 * self.fdn_dc_y[i];
-            self.fdn_dc_x[i] = self.fdn_damp[i];
-            self.fdn_dc_y[i] = dc;
-            damped[i] = dc * fb;
+            if vroom_freeze {
+                // Infinite sustain in Freeze mode with soft tanh limiting to prevent runaway
+                let dc = tap - self.fdn_dc_x[i] + 0.995 * self.fdn_dc_y[i];
+                self.fdn_dc_x[i] = tap;
+                self.fdn_dc_y[i] = dc;
+                damped[i] = (dc * 0.9992).tanh();
+            } else if is_vroom || is_vrev {
+                let fb_main = 10.0_f32.powf(-3.0 * rt / decay).clamp(0.10, 0.985);
+                let fb_lo = 10.0_f32.powf(-3.0 * rt / (decay * lo_mult).max(0.08)).clamp(0.10, 0.985);
+                self.fdn_damp[i] = tap * (1.0 - damp_coeff) + self.fdn_damp[i] * damp_coeff;
+                let dc = self.fdn_damp[i] - self.fdn_dc_x[i] + 0.995 * self.fdn_dc_y[i];
+                self.fdn_dc_x[i] = self.fdn_damp[i];
+                self.fdn_dc_y[i] = dc;
+                self.fdn_lo[i] = dc * (1.0 - lo_xover_coeff) + self.fdn_lo[i] * lo_xover_coeff;
+                let hi_part = dc - self.fdn_lo[i];
+                damped[i] = self.fdn_lo[i] * fb_lo + hi_part * fb_main;
+            } else {
+                let fb = 10.0_f32.powf(-3.0 * rt / decay).clamp(0.10, 0.96);
+                self.fdn_damp[i] = tap * (1.0 - damp_coeff) + self.fdn_damp[i] * damp_coeff;
+                let dc = self.fdn_damp[i] - self.fdn_dc_x[i] + 0.995 * self.fdn_dc_y[i];
+                self.fdn_dc_x[i] = self.fdn_damp[i];
+                self.fdn_dc_y[i] = dc;
+                damped[i] = dc * fb;
+            }
         }
 
         let mixed = Self::hadamard8(damped);
+        let inj_scale = if vroom_freeze { 0.0 } else { 0.35 };
         let inject: [f32; 8] = [
             diff_l,
             diff_r,
@@ -296,17 +434,55 @@ impl ReverbProcessor {
             -(diff_r * 0.85 + diff_l * 0.15),
         ];
         for i in 0..8 {
-            self.fdn_lines[i].push(inject[i] * 0.35 + mixed[i]);
+            self.fdn_lines[i].push(inject[i] * inj_scale + mixed[i]);
         }
 
         // Orthogonal L/R stereo output tap vectors (decorrelated, mono-compatible)
-        let tail_l = (taps[0] - taps[1] + taps[2] - taps[3] + taps[4] - taps[5] + taps[6] - taps[7])
-            * 0.32;
-        let tail_r = (taps[0] + taps[1] - taps[2] - taps[3] + taps[4] + taps[5] - taps[6] - taps[7])
-            * 0.32;
+        // VintageReverb Rear mode switches to the alternate quadraphonic FDN tap pair
+        let (tail_l, tail_r) = if is_vrev && slot.vrev_rear {
+            (
+                (taps[0] + taps[2] - taps[4] - taps[6] + taps[1] - taps[3] + taps[5] - taps[7])
+                    * 0.32,
+                (-taps[0] + taps[2] + taps[4] - taps[6] + taps[1] + taps[3] - taps[5] - taps[7])
+                    * 0.32,
+            )
+        } else {
+            (
+                (taps[0] - taps[1] + taps[2] - taps[3] + taps[4] - taps[5] + taps[6] - taps[7])
+                    * 0.32,
+                (taps[0] + taps[1] - taps[2] - taps[3] + taps[4] + taps[5] - taps[6] - taps[7])
+                    * 0.32,
+            )
+        };
 
         let mut out_l = self.er_lp_l * er_mix + tail_l * tail_mix;
         let mut out_r = self.er_lp_r * er_mix + tail_r * tail_mix;
+
+        if is_vroom {
+            let hc = slot.vroom_hi_cut_hz.clamp(10_000.0, 20_000.0);
+            self.hi_cut_l.update(EqMode::HCut, hc, 0.0, 0.707, sample_rate);
+            self.hi_cut_r.update(EqMode::HCut, hc, 0.0, 0.707, sample_rate);
+            let lvl = db_to_linear(slot.vroom_level_db.clamp(-12.0, 12.0));
+            out_l = self.hi_cut_l.process(out_l) * lvl;
+            out_r = self.hi_cut_r.process(out_r) * lvl;
+        } else if is_vrev {
+            let hc = slot.vrev_hi_cut_hz.clamp(10_000.0, 20_000.0);
+            self.hi_cut_l.update(EqMode::HCut, hc, 0.0, 0.707, sample_rate);
+            self.hi_cut_r.update(EqMode::HCut, hc, 0.0, 0.707, sample_rate);
+            let lvl = db_to_linear(slot.vrev_level_db.clamp(-12.0, 12.0));
+            out_l = self.hi_cut_l.process(out_l) * lvl;
+            out_r = self.hi_cut_r.process(out_r) * lvl;
+            if slot.vrev_vintage {
+                // Subtle EMT 250 early-digital vintage noise floor & warm saturation (gated off when silent)
+                let env = out_l.abs().max(out_r.abs());
+                if env > 1e-5 {
+                    self.noise_state = self.noise_state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let n = ((self.noise_state as f32 / u32::MAX as f32) - 0.5) * 0.00025;
+                    out_l = (out_l * 1.03).tanh() + n;
+                    out_r = (out_r * 1.03).tanh() - n;
+                }
+            }
+        }
 
         if slot.fx_type == FxType::GatedReverb {
             let level = in_l.abs().max(in_r.abs());
@@ -697,10 +873,16 @@ impl DualGeq31Processor {
 #[derive(Debug, Clone)]
 pub struct DynamicsFxProcessor {
     gr_db: f32,
+    gr_db_l: f32,
+    gr_db_r: f32,
+    auto_env: f32,
     band_gr_db: [f32; 5],
-    // 4 cascading 1-pole crossover lowpass states per channel for 5-band Combinator
+    // 4 cascading 1-pole crossover lowpass states per channel for 5-band Combinator (2 stages for 48dB/oct feel)
     lp_l: [f32; 4],
     lp_r: [f32; 4],
+    lp2_l: [f32; 4],
+    lp2_r: [f32; 4],
+    sbc_gain_db: [f32; 5],
     // DeEsser detector & dynamic cut filter
     deess_bp_l: Biquad,
     deess_bp_r: Biquad,
@@ -714,9 +896,15 @@ impl Default for DynamicsFxProcessor {
     fn default() -> Self {
         Self {
             gr_db: 0.0,
+            gr_db_l: 0.0,
+            gr_db_r: 0.0,
+            auto_env: 0.1,
             band_gr_db: [0.0; 5],
             lp_l: [0.0; 4],
             lp_r: [0.0; 4],
+            lp2_l: [0.0; 4],
+            lp2_r: [0.0; 4],
+            sbc_gain_db: [0.0; 5],
             deess_bp_l: Biquad::default(),
             deess_bp_r: Biquad::default(),
             deess_shelf_l: Biquad::default(),
@@ -740,6 +928,9 @@ impl DynamicsFxProcessor {
         match slot.fx_type {
             FxType::Combinator => self.process_combinator(in_l, in_r, slot, sample_rate),
             FxType::DeEsser => self.process_deesser(in_l, in_r, slot, sample_rate),
+            FxType::PrecisionLimiter => {
+                self.process_precision_limiter(in_l, in_r, slot, sample_rate)
+            }
             _ => {
                 let in_gain = db_to_linear(slot.dyn_input_db);
                 let xl = in_l * in_gain;
@@ -753,10 +944,15 @@ impl DynamicsFxProcessor {
                         (r, 10.0, 120.0 + slot.dyn_release * 450.0, 0.08)
                     }
                     FxType::FairComp => {
-                        let over_est = (peak_db - slot.dyn_threshold_db).max(0.0);
-                        let vari_ratio = (2.0 + over_est * 0.35 + slot.dyn_ratio * 0.25).clamp(2.0, 20.0);
-                        let tc = 35.0 + slot.dyn_release * 350.0;
-                        (vari_ratio, (0.2 + slot.dyn_attack * 2.0), tc, 0.15)
+                        // Fairchild 670 Vari-Mu: Bias widens knee / softens ratio; 6 discrete Time programs
+                        let bias_norm = (slot.fair_bias_pct / 100.0).clamp(0.0, 1.0);
+                        let over_est = (peak_db - (slot.dyn_threshold_db - bias_norm * 4.0)).max(0.0);
+                        let vari_ratio = (2.0 + over_est * (0.45 - bias_norm * 0.22)).clamp(1.8, 20.0);
+                        // Program 1..6 attack/release feel
+                        let tc_idx = ((slot.dyn_release.clamp(0.0, 1.0) * 5.0).round() as usize).min(5);
+                        const TC_ATT_MS: [f32; 6] = [0.2, 0.2, 0.4, 0.8, 0.4, 0.2];
+                        const TC_REL_MS: [f32; 6] = [300.0, 800.0, 2000.0, 5000.0, 1200.0, 2500.0];
+                        (vari_ratio, TC_ATT_MS[tc_idx], TC_REL_MS[tc_idx], 0.14)
                     }
                     _ => {
                         // UltimoComp (1176)
@@ -785,8 +981,19 @@ impl DynamicsFxProcessor {
                 self.last_gr_db = self.gr_db;
 
                 let gain = db_to_linear(-self.gr_db + slot.dyn_output_db);
-                let mut yl = xl * gain;
-                let mut yr = xr * gain;
+                let (mut yl, mut yr) = if slot.fx_type == FxType::FairComp && slot.fair_ms_mode {
+                    let mid = (xl + xr) * 0.5;
+                    let side = (xl - xr) * 0.5;
+                    let bal_off = ((slot.fair_balance_pct - 50.0) / 50.0).clamp(-1.0, 1.0) * 0.08;
+                    let m_out = mid * gain * (1.0 + bal_off);
+                    let s_out = side * db_to_linear(-self.gr_db * 0.65 + slot.dyn_output_db);
+                    (m_out + s_out, m_out - s_out)
+                } else if slot.fx_type == FxType::FairComp {
+                    let bal_off = ((slot.fair_balance_pct - 50.0) / 50.0).clamp(-1.0, 1.0) * 0.04;
+                    (xl * gain * (1.0 - bal_off), xr * gain * (1.0 + bal_off))
+                } else {
+                    (xl * gain, xr * gain)
+                };
 
                 if sat > 0.0 {
                     yl = yl * (1.0 - sat) + (yl * 1.4).tanh() * sat;
@@ -807,6 +1014,87 @@ impl DynamicsFxProcessor {
         }
     }
 
+    fn process_precision_limiter(
+        &mut self,
+        in_l: f32,
+        in_r: f32,
+        slot: &FxSlot,
+        sample_rate: f32,
+    ) -> (f32, f32) {
+        // +0.5 dB hardware insert gain + Input Gain (0..+18 dB)
+        let in_gain = db_to_linear(slot.lim_input_db.clamp(0.0, 18.0) + 0.5);
+        // Squeeze (0..100%) adds up to +4.97 dB presence loudness matching Smaart measurements
+        let sq = (slot.lim_squeeze / 100.0).clamp(0.0, 1.0);
+        let squeeze_db = 4.97 * sq.powf(0.88);
+        let sq_gain = db_to_linear(squeeze_db);
+
+        let mut xl = in_l * in_gain * sq_gain;
+        let mut xr = in_r * in_gain * sq_gain;
+        if sq > 0.001 {
+            let amt = sq * 0.14;
+            xl = xl * (1.0 - amt) + (xl * 1.35).tanh() * amt;
+            xr = xr * (1.0 - amt) + (xr * 1.35).tanh() * amt;
+        }
+
+        // Auto Gain: gentle ~350 ms program level riding toward -6 dBFS
+        if slot.lim_auto_gain {
+            let inst = xl.abs().max(xr.abs()).max(1e-4);
+            let env_c = (-1.0 / (0.350 * sample_rate)).exp();
+            self.auto_env = env_c * self.auto_env + (1.0 - env_c) * inst;
+            let auto_db = (-6.0 - linear_to_db(self.auto_env)).clamp(-9.0, 9.0) * 0.55;
+            let ag = db_to_linear(auto_db);
+            xl *= ag;
+            xr *= ag;
+        }
+
+        let knee = slot.lim_knee_db.clamp(0.0, 10.0);
+        let att_c = (-1.0 / (slot.lim_attack_ms.clamp(0.05, 1.0) * 0.001 * sample_rate)).exp();
+        let rel_c = (-1.0 / (slot.lim_release_ms.clamp(20.0, 2000.0) * 0.001 * sample_rate)).exp();
+
+        let soft_over = |db: f32| -> f32 {
+            if knee > 0.01 {
+                let half_k = knee * 0.5;
+                if db <= -half_k {
+                    0.0
+                } else if db >= half_k {
+                    db
+                } else {
+                    let x = db + half_k;
+                    (x * x) / (2.0 * knee)
+                }
+            } else {
+                db.max(0.0)
+            }
+        };
+
+        if slot.lim_stereo_link {
+            let peak_db = linear_to_db(xl.abs().max(xr.abs()));
+            let target_gr = soft_over(peak_db);
+            let c = if target_gr > self.gr_db_l { att_c } else { rel_c };
+            self.gr_db_l = c * self.gr_db_l + (1.0 - c) * target_gr;
+            self.gr_db_r = self.gr_db_l;
+        } else {
+            let tgt_l = soft_over(linear_to_db(xl.abs()));
+            let cl = if tgt_l > self.gr_db_l { att_c } else { rel_c };
+            self.gr_db_l = cl * self.gr_db_l + (1.0 - cl) * tgt_l;
+
+            let tgt_r = soft_over(linear_to_db(xr.abs()));
+            let cr = if tgt_r > self.gr_db_r { att_c } else { rel_c };
+            self.gr_db_r = cr * self.gr_db_r + (1.0 - cr) * tgt_r;
+        }
+
+        self.gr_db = self.gr_db_l.max(self.gr_db_r);
+        self.last_gr_db = self.gr_db;
+
+        let out_db = slot.lim_output_db.clamp(-18.0, 0.0);
+        let gl = db_to_linear(-self.gr_db_l + out_db);
+        let gr = db_to_linear(-self.gr_db_r + out_db);
+        let ceil = db_to_linear(out_db);
+        let yl = (xl * gl).clamp(-ceil, ceil);
+        let yr = (xr * gr).clamp(-ceil, ceil);
+        (yl, yr)
+    }
+
     fn process_combinator(
         &mut self,
         in_l: f32,
@@ -814,44 +1102,83 @@ impl DynamicsFxProcessor {
         slot: &FxSlot,
         sample_rate: f32,
     ) -> (f32, f32) {
-        const XOVER_HZ: [f32; 4] = [120.0, 500.0, 2000.0, 8000.0];
+        const BASE_XOVER_HZ: [f32; 4] = [120.0, 450.0, 1600.0, 6000.0];
+        const RATIOS: [f32; 14] = [
+            1.1, 1.2, 1.3, 1.5, 1.7, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 7.0, 10.0, 100.0,
+        ];
+        let xo_scale = 2.0_f32.powf((slot.comb_xover.clamp(-50.0, 50.0) / 50.0) * 0.65);
+
         let mut bands_l = [0.0_f32; 5];
         let mut bands_r = [0.0_f32; 5];
-
         let mut prev_l = in_l;
         let mut prev_r = in_r;
+        let use_steep = slot.comb_slope_48db;
         for i in 0..4 {
-            let a = (-2.0 * PI * XOVER_HZ[i] / sample_rate).exp();
+            let hz = (BASE_XOVER_HZ[i] * xo_scale).clamp(35.0, 16_000.0);
+            let a = (-2.0 * PI * hz / sample_rate).exp();
             self.lp_l[i] = (1.0 - a) * in_l + a * self.lp_l[i];
             self.lp_r[i] = (1.0 - a) * in_r + a * self.lp_r[i];
-            if i == 0 {
-                bands_l[0] = self.lp_l[0];
-                bands_r[0] = self.lp_r[0];
+            let (tap_l, tap_r) = if use_steep {
+                self.lp2_l[i] = (1.0 - a) * self.lp_l[i] + a * self.lp2_l[i];
+                self.lp2_r[i] = (1.0 - a) * self.lp_r[i] + a * self.lp2_r[i];
+                (self.lp2_l[i], self.lp2_r[i])
             } else {
-                bands_l[i] = self.lp_l[i] - self.lp_l[i - 1];
-                bands_r[i] = self.lp_r[i] - self.lp_r[i - 1];
+                (self.lp_l[i], self.lp_r[i])
+            };
+            if i == 0 {
+                bands_l[0] = tap_l;
+                bands_r[0] = tap_r;
+            } else {
+                let prev_tap_l = if use_steep { self.lp2_l[i - 1] } else { self.lp_l[i - 1] };
+                let prev_tap_r = if use_steep { self.lp2_r[i - 1] } else { self.lp_r[i - 1] };
+                bands_l[i] = tap_l - prev_tap_l;
+                bands_r[i] = tap_r - prev_tap_r;
             }
-            prev_l = in_l - self.lp_l[i];
-            prev_r = in_r - self.lp_r[i];
+            prev_l = in_l - tap_l;
+            prev_r = in_r - tap_r;
         }
         bands_l[4] = prev_l;
         bands_r[4] = prev_r;
 
-        let att_coeff = (-1.0 / ((0.5 + slot.dyn_attack * 20.0) * 0.001 * sample_rate)).exp();
-        let rel_coeff = (-1.0 / ((40.0 + slot.dyn_release * 250.0) * 0.001 * sample_rate)).exp();
-        let ratio = slot.dyn_ratio.clamp(1.2, 12.0);
-        let tilt = (slot.dyn_knee_or_bias - 0.5) * 6.0; // spectral balance tilt dB
+        // Attack 0..19 (0 = 1.5 ms, 19 = 0.25 ms)
+        let att_ms = 1.5 - (slot.comb_attack.clamp(0.0, 19.0) / 19.0) * 1.25;
+        let att_coeff = (-1.0 / (att_ms * 0.001 * sample_rate)).exp();
+        let rel_ms = if slot.comb_auto_rel {
+            240.0
+        } else {
+            slot.comb_release_ms.clamp(20.0, 3000.0)
+        };
+        let rel_coeff = (-1.0 / (rel_ms * 0.001 * sample_rate)).exp();
+        let ratio = RATIOS[(slot.comb_ratio_idx as usize).min(13)];
+        let sbc_spd = slot.comb_sbc_speed.clamp(1.0, 10.0);
+        // SBC Speed 1 = ~2.6s, 10 = ~0.4s
+        let sbc_time_s = 2.6 - ((sbc_spd - 1.0) / 9.0) * 2.2;
+        let sbc_coeff = (-1.0 / (sbc_time_s * sample_rate)).exp();
+        let sel_band = (slot.comb_band_sel as usize).min(4);
 
         let mut sum_l = 0.0_f32;
         let mut sum_r = 0.0_f32;
         let mut max_gr = 0.0_f32;
-        let in_gain = db_to_linear(slot.dyn_input_db);
 
         for b in 0..5 {
-            let bl = bands_l[b] * in_gain;
-            let br = bands_r[b] * in_gain;
+            if slot.comb_band_solo && b != sel_band {
+                self.last_band_gr_db[b] = 0.0;
+                continue;
+            }
+            let bl = bands_l[b];
+            let br = bands_r[b];
+            if slot.comb_band_lock[b] {
+                // Locked band bypasses compression & SBC, preserves Band Gain + global output Gain
+                self.band_gr_db[b] = 0.0;
+                self.sbc_gain_db[b] = 0.0;
+                self.last_band_gr_db[b] = 0.0;
+                let g = db_to_linear(slot.dyn_output_db.clamp(-10.0, 10.0) + slot.comb_band_gain[b].clamp(-10.0, 10.0));
+                sum_l += bl * g;
+                sum_r += br * g;
+                continue;
+            }
             let db = linear_to_db(bl.abs().max(br.abs()));
-            let band_thresh = slot.dyn_threshold_db - (b as f32 - 2.0) * 1.5;
+            let band_thresh = slot.dyn_threshold_db.clamp(-40.0, 0.0) + slot.comb_band_thr[b].clamp(-10.0, 10.0);
             let over = db - band_thresh;
             let target_gr = if over > 0.0 {
                 over * (1.0 - 1.0 / ratio)
@@ -864,11 +1191,21 @@ impl DynamicsFxProcessor {
                 rel_coeff
             };
             self.band_gr_db[b] = c * self.band_gr_db[b] + (1.0 - c) * target_gr;
+            let sbc_target = if slot.comb_sbc_on {
+                self.band_gr_db[b].min(10.0)
+            } else {
+                0.0
+            };
+            self.sbc_gain_db[b] = sbc_coeff * self.sbc_gain_db[b] + (1.0 - sbc_coeff) * sbc_target;
             self.last_band_gr_db[b] = self.band_gr_db[b];
             max_gr = max_gr.max(self.band_gr_db[b]);
 
-            let band_tilt_db = (b as f32 - 2.0) * 0.5 * tilt;
-            let g = db_to_linear(-self.band_gr_db[b] + band_tilt_db + slot.dyn_output_db);
+            let g = db_to_linear(
+                -self.band_gr_db[b]
+                    + self.sbc_gain_db[b]
+                    + slot.dyn_output_db.clamp(-10.0, 10.0)
+                    + slot.comb_band_gain[b].clamp(-10.0, 10.0),
+            );
             sum_l += bl * g;
             sum_r += br * g;
         }
@@ -918,6 +1255,8 @@ impl DynamicsFxProcessor {
 pub struct EnhancerFxProcessor {
     fast_env: f32,
     slow_env: f32,
+    fast_env_r: f32,
+    slow_env_r: f32,
     hp_l: Biquad,
     hp_r: Biquad,
     lp_l: Biquad,
@@ -940,6 +1279,8 @@ pub struct EnhancerFxProcessor {
     div4_l: f32,
     div2_r: f32,
     div4_r: f32,
+    sub_smooth_l: f32,
+    sub_smooth_r: f32,
 }
 
 impl EnhancerFxProcessor {
@@ -953,23 +1294,38 @@ impl EnhancerFxProcessor {
         let mix = slot.fx_mix.clamp(0.0, 1.0);
         match slot.fx_type {
             FxType::WaveDesigner => {
-                let rect = in_l.abs().max(in_r.abs());
-                self.fast_env = self.fast_env * 0.96 + rect * 0.04;
-                self.slow_env = self.slow_env * 0.9992 + rect * 0.0008;
-                let diff = self.fast_env - self.slow_env;
-                let atk_amt = (slot.dyn_extra - 0.5) * 2.0; // -1..+1
-                let sus_amt = (slot.dyn_knee_or_bias - 0.5) * 2.0;
-                let mut gain_db = 0.0_f32;
-                if diff > 0.002 {
-                    gain_db += atk_amt * (diff * 45.0).min(12.0);
+                // Independent Dual-Channel A (Left) & B (Right) SPL Transient Designer
+                let atk_a = (slot.wd_attack_a / 100.0).clamp(-1.0, 1.0);
+                let sus_a = (slot.wd_sustain_a / 100.0).clamp(-1.0, 1.0);
+                let gain_a = db_to_linear(slot.wd_gain_a.clamp(-24.0, 24.0));
+                let rect_l = in_l.abs();
+                self.fast_env = self.fast_env * 0.96 + rect_l * 0.04;
+                self.slow_env = self.slow_env * 0.9992 + rect_l * 0.0008;
+                let diff_l = self.fast_env - self.slow_env;
+                let mut db_l = 0.0_f32;
+                if diff_l > 0.002 {
+                    db_l += atk_a * (diff_l * 45.0).min(12.0);
                 } else {
-                    gain_db += sus_amt * ((-diff).max(0.0) * 35.0).min(10.0);
+                    db_l += sus_a * ((-diff_l).max(0.0) * 35.0).min(10.0);
                 }
-                let g = db_to_linear(gain_db + slot.dyn_output_db);
-                (
-                    in_l * (1.0 - mix) + (in_l * g) * mix,
-                    in_r * (1.0 - mix) + (in_r * g) * mix,
-                )
+                let out_l = in_l * db_to_linear(db_l) * gain_a;
+
+                let atk_b = (slot.wd_attack_b / 100.0).clamp(-1.0, 1.0);
+                let sus_b = (slot.wd_sustain_b / 100.0).clamp(-1.0, 1.0);
+                let gain_b = db_to_linear(slot.wd_gain_b.clamp(-24.0, 24.0));
+                let rect_r = in_r.abs();
+                self.fast_env_r = self.fast_env_r * 0.96 + rect_r * 0.04;
+                self.slow_env_r = self.slow_env_r * 0.9992 + rect_r * 0.0008;
+                let diff_r = self.fast_env_r - self.slow_env_r;
+                let mut db_r = 0.0_f32;
+                if diff_r > 0.002 {
+                    db_r += atk_b * (diff_r * 45.0).min(12.0);
+                } else {
+                    db_r += sus_b * ((-diff_r).max(0.0) * 35.0).min(10.0);
+                }
+                let out_r = in_r * db_to_linear(db_r) * gain_b;
+
+                (out_l, out_r)
             }
             FxType::StereoExciter => {
                 let hz = slot.mod_tone_hz.clamp(1200.0, 10000.0);
@@ -982,49 +1338,139 @@ impl EnhancerFxProcessor {
                 let exc_r = ((hr * drive + 0.12 * hr * hr).tanh() - hr) * 0.45;
                 (in_l + exc_l * mix, in_r + exc_r * mix)
             }
+            FxType::SoundMaxer => {
+                // Dual-channel BBE Sonic Maximizer emulation (Ch A = Left, Ch B = Right):
+                // Phase-coherent warm low-shelf (Lo Contour 0..10), high-frequency clarity shelf
+                // + subtle harmonic polish (Process 0..10), and independent output Gain (-12..+12 dB).
+                let out_l = if slot.fx_active {
+                    let lo_db = slot.maxer_lo_a.clamp(0.0, 10.0) * 1.05;
+                    let hi_db = slot.maxer_proc_a.clamp(0.0, 10.0) * 1.05;
+                    let g = db_to_linear(slot.maxer_gain_a.clamp(-12.0, 12.0));
+                    self.xtec_lo_b_l.update(EqMode::LShv, 65.0, lo_db, 0.707, sample_rate);
+                    self.xtec_hi_a_l.update(EqMode::HShv, 3200.0, hi_db, 0.707, sample_rate);
+                    let shaped = self.xtec_hi_a_l.process(self.xtec_lo_b_l.process(in_l));
+                    let sheen = (shaped * (1.0 + slot.maxer_proc_a.clamp(0.0, 10.0) * 0.04)).tanh();
+                    (shaped * 0.90 + sheen * 0.10) * g
+                } else {
+                    in_l
+                };
+                let out_r = if slot.fx_active_b {
+                    let lo_db = slot.maxer_lo_b.clamp(0.0, 10.0) * 1.05;
+                    let hi_db = slot.maxer_proc_b.clamp(0.0, 10.0) * 1.05;
+                    let g = db_to_linear(slot.maxer_gain_b.clamp(-12.0, 12.0));
+                    self.xtec_lo_b_r.update(EqMode::LShv, 65.0, lo_db, 0.707, sample_rate);
+                    self.xtec_hi_a_r.update(EqMode::HShv, 3200.0, hi_db, 0.707, sample_rate);
+                    let shaped = self.xtec_hi_a_r.process(self.xtec_lo_b_r.process(in_r));
+                    let sheen = (shaped * (1.0 + slot.maxer_proc_b.clamp(0.0, 10.0) * 0.04)).tanh();
+                    (shaped * 0.90 + sheen * 0.10) * g
+                } else {
+                    in_r
+                };
+                (out_l, out_r)
+            }
             FxType::TubeStage => {
-                let drive = 1.0 + slot.dyn_extra.clamp(0.0, 1.0) * 8.0;
-                let bias = (slot.dyn_knee_or_bias - 0.5) * 0.35;
-                let tone = slot.mod_tone_hz.clamp(1200.0, 16000.0);
-                self.lp_l.update(EqMode::HCut, tone, 0.0, 0.707, sample_rate);
-                self.lp_r.update(EqMode::HCut, tone, 0.0, 0.707, sample_rate);
-                let out_gain = db_to_linear(slot.dyn_output_db);
-                let sat_l = self.lp_l.process((in_l * drive + bias).tanh() - bias.tanh()) * out_gain / drive.sqrt();
-                let sat_r = self.lp_r.process((in_r * drive + bias).tanh() - bias.tanh()) * out_gain / drive.sqrt();
-                (
-                    in_l * (1.0 - mix) + sat_l * mix,
-                    in_r * (1.0 - mix) + sat_r * mix,
-                )
+                // Layer 1: Low Cut HPF (20..200 Hz), Drive / Even / Odd harmonics, High Cut LPF (4..20 kHz), Post Gain
+                // Layer 2: Low Shelf EQ (50..400 Hz, -12..+12 dB), High Shelf EQ (1..10 kHz, -12..+12 dB)
+                let lo_cut = slot.tube_lo_cut_hz.clamp(20.0, 200.0);
+                let hi_cut = slot.tube_hi_cut_hz.clamp(4000.0, 20000.0);
+                self.hp_l.update(EqMode::LCut, lo_cut, 0.0, 0.707, sample_rate);
+                self.hp_r.update(EqMode::LCut, lo_cut, 0.0, 0.707, sample_rate);
+                self.lp_l.update(EqMode::HCut, hi_cut, 0.0, 0.707, sample_rate);
+                self.lp_r.update(EqMode::HCut, hi_cut, 0.0, 0.707, sample_rate);
+
+                let xl = self.hp_l.process(in_l);
+                let xr = self.hp_r.process(in_r);
+
+                let drive = 1.0 + (slot.tube_drive.clamp(0.0, 100.0) / 100.0) * 8.0;
+                let even_bias = (slot.tube_even.clamp(0.0, 100.0) / 100.0) * 0.65;
+                let odd_amt = slot.tube_odd.clamp(0.0, 100.0) / 100.0;
+                let bias_tanh = even_bias.tanh();
+                let norm = drive.sqrt().max(1.0);
+                let presence = db_to_linear(1.5);
+
+                let shape = |x: f32| -> f32 {
+                    let even_sig = (x * drive + even_bias).tanh() - bias_tanh;
+                    let odd_sig = (x * drive * (1.0 + odd_amt * 2.0)).tanh();
+                    let w_odd = 0.25 + odd_amt * 0.55;
+                    let w_even = 1.0 - w_odd;
+                    ((even_sig * w_even + odd_sig * w_odd) / norm) * presence
+                };
+
+                let sl = self.lp_l.process(shape(xl));
+                let sr = self.lp_r.process(shape(xr));
+
+                let lo_f = slot.tube_lo_freq_hz.clamp(50.0, 400.0);
+                let lo_g = slot.tube_lo_gain_db.clamp(-12.0, 12.0);
+                let hi_f = slot.tube_hi_freq_hz.clamp(1000.0, 10000.0);
+                let hi_g = slot.tube_hi_gain_db.clamp(-12.0, 12.0);
+                self.xtec_lo_b_l.update(EqMode::LShv, lo_f, lo_g, 0.707, sample_rate);
+                self.xtec_lo_b_r.update(EqMode::LShv, lo_f, lo_g, 0.707, sample_rate);
+                self.xtec_hi_b_l.update(EqMode::HShv, hi_f, hi_g, 0.707, sample_rate);
+                self.xtec_hi_b_r.update(EqMode::HShv, hi_f, hi_g, 0.707, sample_rate);
+
+                let out_gain = db_to_linear(slot.tube_gain_db.clamp(-12.0, 12.0));
+                let out_l = self.xtec_hi_b_l.process(self.xtec_lo_b_l.process(sl)) * out_gain;
+                let out_r = self.xtec_hi_b_r.process(self.xtec_lo_b_r.process(sr)) * out_gain;
+                (out_l, out_r)
             }
             FxType::SubOctaver => {
-                let lp_a = (-2.0 * PI * 140.0 / sample_rate).exp();
-                self.sub_lp_l = (1.0 - lp_a) * in_l + lp_a * self.sub_lp_l;
-                self.sub_lp_r = (1.0 - lp_a) * in_r + lp_a * self.sub_lp_r;
-
-                let s_l = self.sub_lp_l >= 0.0;
-                if s_l && !self.prev_sign_l {
-                    self.div2_l = if self.div2_l > 0.0 { -1.0 } else { 1.0 };
-                    if self.div2_l > 0.0 {
-                        self.div4_l = if self.div4_l > 0.0 { -1.0 } else { 1.0 };
+                // Independent Dual Mono Channel A (Left) & Channel B (Right)
+                let range_hz = |r: u8| -> f32 {
+                    match r {
+                        0 => 120.0,
+                        1 => 220.0,
+                        _ => 380.0,
                     }
-                }
-                self.prev_sign_l = s_l;
+                };
+                let smooth_a = (-2.0 * PI * 180.0 / sample_rate).exp();
 
-                let s_r = self.sub_lp_r >= 0.0;
-                if s_r && !self.prev_sign_r {
-                    self.div2_r = if self.div2_r > 0.0 { -1.0 } else { 1.0 };
-                    if self.div2_r > 0.0 {
-                        self.div4_r = if self.div4_r > 0.0 { -1.0 } else { 1.0 };
+                // Channel A (Left)
+                let out_l = if slot.fx_active {
+                    let xo_a = (-2.0 * PI * range_hz(slot.sub_range_a) / sample_rate).exp();
+                    self.sub_lp_l = (1.0 - xo_a) * in_l + xo_a * self.sub_lp_l;
+                    let high_l = in_l - self.sub_lp_l;
+                    let s_l = self.sub_lp_l >= 0.0;
+                    if s_l && !self.prev_sign_l {
+                        self.div2_l = if self.div2_l > 0.0 { -1.0 } else { 1.0 };
+                        if self.div2_l > 0.0 {
+                            self.div4_l = if self.div4_l > 0.0 { -1.0 } else { 1.0 };
+                        }
                     }
-                }
-                self.prev_sign_r = s_r;
+                    self.prev_sign_l = s_l;
+                    let oct1 = (slot.sub_oct1_a / 100.0).clamp(0.0, 1.0);
+                    let oct2 = (slot.sub_oct2_a / 100.0).clamp(0.0, 1.0);
+                    let raw_sub = self.sub_lp_l.abs() * (self.div2_l * oct1 + self.div4_l * oct2 * 0.75);
+                    self.sub_smooth_l = (1.0 - smooth_a) * raw_sub + smooth_a * self.sub_smooth_l;
+                    let dry = (slot.sub_dry_a / 100.0).clamp(0.0, 1.0);
+                    (high_l + self.sub_lp_l * 0.85) * dry + self.sub_smooth_l
+                } else {
+                    in_l
+                };
 
-                let oct1 = slot.dyn_extra.clamp(0.0, 1.0);
-                let oct2 = slot.dyn_knee_or_bias.clamp(0.0, 1.0);
-                let sub_l = self.sub_lp_l.abs() * (self.div2_l * oct1 + self.div4_l * oct2 * 0.7);
-                let sub_r = self.sub_lp_r.abs() * (self.div2_r * oct1 + self.div4_r * oct2 * 0.7);
-                let dry = mix;
-                (in_l * dry + sub_l, in_r * dry + sub_r)
+                // Channel B (Right)
+                let out_r = if slot.fx_active_b {
+                    let xo_b = (-2.0 * PI * range_hz(slot.sub_range_b) / sample_rate).exp();
+                    self.sub_lp_r = (1.0 - xo_b) * in_r + xo_b * self.sub_lp_r;
+                    let high_r = in_r - self.sub_lp_r;
+                    let s_r = self.sub_lp_r >= 0.0;
+                    if s_r && !self.prev_sign_r {
+                        self.div2_r = if self.div2_r > 0.0 { -1.0 } else { 1.0 };
+                        if self.div2_r > 0.0 {
+                            self.div4_r = if self.div4_r > 0.0 { -1.0 } else { 1.0 };
+                        }
+                    }
+                    self.prev_sign_r = s_r;
+                    let oct1 = (slot.sub_oct1_b / 100.0).clamp(0.0, 1.0);
+                    let oct2 = (slot.sub_oct2_b / 100.0).clamp(0.0, 1.0);
+                    let raw_sub = self.sub_lp_r.abs() * (self.div2_r * oct1 + self.div4_r * oct2 * 0.75);
+                    self.sub_smooth_r = (1.0 - smooth_a) * raw_sub + smooth_a * self.sub_smooth_r;
+                    let dry = (slot.sub_dry_b / 100.0).clamp(0.0, 1.0);
+                    (high_r + self.sub_lp_r * 0.85) * dry + self.sub_smooth_r
+                } else {
+                    in_r
+                };
+
+                (out_l, out_r)
             }
             FxType::StereoImager => {
                 let mid = (in_l + in_r) * 0.5;
@@ -1037,14 +1483,19 @@ impl EnhancerFxProcessor {
                 (out_l, out_r)
             }
             FxType::XtecEq1 => {
-                // Pultec EQP-1A: Low Shelf Boost + slightly higher Low Shelf Atten ("Pultec trick") + High Peak Boost + High Shelf Atten
-                let low_f = slot.rev_low_cut_hz.clamp(20.0, 120.0);
-                let low_boost = slot.dyn_input_db.clamp(0.0, 12.0);
-                let low_atten = -slot.dyn_extra.clamp(0.0, 1.0) * 12.0;
-                let high_f = slot.mod_tone_hz.clamp(3000.0, 16000.0);
-                let high_boost = slot.dyn_output_db.clamp(0.0, 12.0);
-                let high_atten = -slot.dyn_knee_or_bias.clamp(0.0, 1.0) * 12.0;
-                let bw_q = (0.5 + (1.0 - slot.dyn_attack.clamp(0.0, 1.0)) * 2.2).clamp(0.5, 2.7);
+                // Pultec EQP-1A: discrete frequency selectors + Boost/Atten + Bandwidth + Output Gain + Transformer
+                const LO_FREQS: [f32; 4] = [20.0, 30.0, 60.0, 100.0];
+                const HI_FREQS: [f32; 7] = [3000.0, 4000.0, 5000.0, 8000.0, 10000.0, 12000.0, 16000.0];
+                const ATT_FREQS: [f32; 3] = [5000.0, 10000.0, 20000.0];
+
+                let low_f = LO_FREQS[(slot.xtec1_lo_freq_idx as usize).min(3)];
+                let low_boost = slot.xtec1_lo_boost.clamp(0.0, 10.0) * 1.2;
+                let low_atten = -slot.xtec1_lo_att.clamp(0.0, 10.0) * 1.2;
+                let high_f = HI_FREQS[(slot.xtec1_hi_freq_idx as usize).min(6)];
+                let high_boost = slot.xtec1_hi_boost.clamp(0.0, 10.0) * 1.2;
+                let att_f = ATT_FREQS[(slot.xtec1_att_sel_idx as usize).min(2)];
+                let high_atten = -slot.xtec1_hi_att.clamp(0.0, 10.0) * 1.2;
+                let bw_q = (2.7 - (slot.xtec1_hi_bw.clamp(0.0, 10.0) / 10.0) * 2.2).clamp(0.5, 2.7);
 
                 self.xtec_lo_b_l.update(EqMode::LShv, low_f, low_boost, 0.707, sample_rate);
                 self.xtec_lo_b_r.update(EqMode::LShv, low_f, low_boost, 0.707, sample_rate);
@@ -1052,20 +1503,105 @@ impl EnhancerFxProcessor {
                 self.xtec_lo_a_r.update(EqMode::LShv, low_f * 1.65, low_atten, 0.707, sample_rate);
                 self.xtec_hi_b_l.update(EqMode::PEQ, high_f, high_boost, bw_q, sample_rate);
                 self.xtec_hi_b_r.update(EqMode::PEQ, high_f, high_boost, bw_q, sample_rate);
-                self.xtec_hi_a_l.update(EqMode::HShv, 10000.0, high_atten, 0.707, sample_rate);
-                self.xtec_hi_a_r.update(EqMode::HShv, 10000.0, high_atten, 0.707, sample_rate);
+                self.xtec_hi_a_l.update(EqMode::HShv, att_f, high_atten, 0.707, sample_rate);
+                self.xtec_hi_a_r.update(EqMode::HShv, att_f, high_atten, 0.707, sample_rate);
 
+                let g = db_to_linear(slot.xtec_gain_db.clamp(-12.0, 12.0) + 0.85);
                 let yl = self.xtec_hi_a_l.process(
                     self.xtec_hi_b_l.process(self.xtec_lo_a_l.process(self.xtec_lo_b_l.process(in_l))),
-                );
+                ) * g;
                 let yr = self.xtec_hi_a_r.process(
                     self.xtec_hi_b_r.process(self.xtec_lo_a_r.process(self.xtec_lo_b_r.process(in_r))),
-                );
-                // Subtle tube output stage warmth
-                ((yl * 1.08).tanh() / 1.05, (yr * 1.08).tanh() / 1.05)
+                ) * g;
+                if slot.xtec_transformer {
+                    ((yl * 1.06).tanh() / 1.04, (yr * 1.06).tanh() / 1.04)
+                } else {
+                    (yl, yr)
+                }
+            }
+            FxType::StereoEnhancer => {
+                // Behringer X32 Stereo Enhancer: 3-band harmonic/dynamic enhancer (Bass, Mid, Hi) + M/S Spread + Solo Mode + Out Gain
+                let b_freq = 45.0 + (slot.enh_bass_freq.clamp(1.0, 50.0) / 50.0) * 215.0; // 45..260 Hz
+                let b_db = (slot.enh_bass_gain.clamp(0.0, 100.0) / 100.0) * 10.0;
+                let m_q = 0.6 + (slot.enh_mid_q.clamp(1.0, 50.0) / 50.0) * 3.8;
+                let m_db = (slot.enh_mid_gain.clamp(0.0, 100.0) / 100.0) * 9.0;
+                let h_freq = 1800.0 + (slot.enh_hi_freq.clamp(1.0, 50.0) / 50.0) * 9200.0; // 1.8..11 kHz
+                let h_db = (slot.enh_hi_gain.clamp(0.0, 100.0) / 100.0) * 10.5;
+
+                self.xtec_lo_b_l.update(EqMode::LShv, b_freq, b_db, 0.75, sample_rate);
+                self.xtec_lo_b_r.update(EqMode::LShv, b_freq, b_db, 0.75, sample_rate);
+                self.xtec_mid_l.update(EqMode::PEQ, 1200.0, m_db, m_q, sample_rate);
+                self.xtec_mid_r.update(EqMode::PEQ, 1200.0, m_db, m_q, sample_rate);
+                self.xtec_hi_a_l.update(EqMode::HShv, h_freq, h_db, 0.707, sample_rate);
+                self.xtec_hi_a_r.update(EqMode::HShv, h_freq, h_db, 0.707, sample_rate);
+
+                let el = self.xtec_hi_a_l.process(self.xtec_mid_l.process(self.xtec_lo_b_l.process(in_l)));
+                let er = self.xtec_hi_a_r.process(self.xtec_mid_r.process(self.xtec_lo_b_r.process(in_r)));
+
+                // Stereo M/S Spread (0..100% -> 1.0..1.85 side expansion)
+                let spread = 1.0 + (slot.enh_spread.clamp(0.0, 100.0) / 100.0) * 0.85;
+                let mid = (el + er) * 0.5;
+                let side = (el - er) * 0.5 * spread;
+                let wet_l = mid + side;
+                let wet_r = mid - side;
+
+                let out_g = db_to_linear(slot.enh_out_gain_db.clamp(-12.0, 12.0));
+                if slot.enh_solo {
+                    // Exaggerated difference signal showing what the enhancer is adding
+                    ((wet_l - in_l) * 1.8 * out_g, (wet_r - in_r) * 1.8 * out_g)
+                } else {
+                    (wet_l * out_g, wet_r * out_g)
+                }
+            }
+            FxType::GuitarAmp => {
+                // Behringer X32 Guitar Amp: Preamp -> 3-band Buzz/Punch/Crunch breakup -> Power Drive -> Low/High EQ -> Cabinet Sim -> Level
+                let pre = 0.6 + slot.amp_preamp.clamp(0.0, 10.0) * 0.65;
+                let buzz = (slot.amp_buzz.clamp(0.0, 10.0) - 5.0) * 1.6;    // -8..+8 dB low-end push
+                let punch = (slot.amp_punch.clamp(0.0, 10.0) - 5.0) * 1.8;  // -9..+9 dB mid push (Fender scoop vs Marshall)
+                let crunch = (slot.amp_crunch.clamp(0.0, 10.0) - 5.0) * 1.6;// -8..+8 dB upper presence
+                let drive = 1.0 + slot.amp_drive.clamp(0.0, 10.0) * 0.85;
+                let low_db = (slot.amp_low.clamp(0.0, 10.0) - 5.0) * 2.0;
+                let high_db = (slot.amp_high.clamp(0.0, 10.0) - 5.0) * 2.0;
+                let level = (slot.amp_level.clamp(0.0, 10.0) / 5.0).max(0.05);
+
+                // Pre-distortion tonal shaping (Buzz / Punch / Crunch)
+                self.xtec_lo_b_l.update(EqMode::LShv, 180.0, buzz, 0.707, sample_rate);
+                self.xtec_lo_b_r.update(EqMode::LShv, 180.0, buzz, 0.707, sample_rate);
+                self.xtec_mid_l.update(EqMode::PEQ, 780.0, punch, 0.9, sample_rate);
+                self.xtec_mid_r.update(EqMode::PEQ, 780.0, punch, 0.9, sample_rate);
+                self.xtec_hi_b_l.update(EqMode::PEQ, 2800.0, crunch, 0.85, sample_rate);
+                self.xtec_hi_b_r.update(EqMode::PEQ, 2800.0, crunch, 0.85, sample_rate);
+
+                let sl = self.xtec_hi_b_l.process(self.xtec_mid_l.process(self.xtec_lo_b_l.process(in_l * pre)));
+                let sr = self.xtec_hi_b_r.process(self.xtec_mid_r.process(self.xtec_lo_b_r.process(in_r * pre)));
+
+                // Asymmetric tube preamp + power-amp saturation
+                let sat_l = (((sl * 1.4 + 0.12).tanh() - 0.12_f32.tanh()) * drive).tanh() * 0.72;
+                let sat_r = (((sr * 1.4 + 0.12).tanh() - 0.12_f32.tanh()) * drive).tanh() * 0.72;
+
+                // Post tone-stack Low & High
+                self.xtec_lo_a_l.update(EqMode::LShv, 160.0, low_db, 0.707, sample_rate);
+                self.xtec_lo_a_r.update(EqMode::LShv, 160.0, low_db, 0.707, sample_rate);
+                self.xtec_hi_a_l.update(EqMode::HShv, 3000.0, high_db, 0.707, sample_rate);
+                self.xtec_hi_a_r.update(EqMode::HShv, 3000.0, high_db, 0.707, sample_rate);
+
+                let mut yl = self.xtec_hi_a_l.process(self.xtec_lo_a_l.process(sat_l));
+                let mut yr = self.xtec_hi_a_r.process(self.xtec_lo_a_r.process(sat_r));
+
+                // Mic'ed 4x12 guitar speaker cabinet emulation (85 Hz HPF + 4.6 kHz speaker roll-off)
+                if slot.amp_cabinet {
+                    self.hp_l.update(EqMode::LCut, 85.0, 0.0, 0.85, sample_rate);
+                    self.hp_r.update(EqMode::LCut, 85.0, 0.0, 0.85, sample_rate);
+                    self.lp_l.update(EqMode::HCut, 4600.0, 0.0, 1.15, sample_rate);
+                    self.lp_r.update(EqMode::HCut, 4600.0, 0.0, 1.15, sample_rate);
+                    yl = self.lp_l.process(self.hp_l.process(yl));
+                    yr = self.lp_r.process(self.hp_r.process(yr));
+                }
+
+                (yl * level, yr * level)
             }
             FxType::XtecEq5 => {
-                // Pultec MEQ-5 passive midrange EQ: Low Peak + Mid Dip + High Peak
+                // Pultec MEQ-5 passive midrange EQ: Low Boost + Mid Cut + High Boost + optional Transformer warmth + Gain
                 let lo_f = slot.rev_low_cut_hz.clamp(200.0, 1000.0);
                 let lo_g = slot.dyn_input_db.clamp(0.0, 10.0);
                 let mid_f = slot.mod_tone_hz.clamp(200.0, 7000.0);
@@ -1080,9 +1616,14 @@ impl EnhancerFxProcessor {
                 self.xtec_hi_b_l.update(EqMode::PEQ, hi_f, hi_g, 0.9, sample_rate);
                 self.xtec_hi_b_r.update(EqMode::PEQ, hi_f, hi_g, 0.9, sample_rate);
 
-                let yl = self.xtec_hi_b_l.process(self.xtec_mid_l.process(self.xtec_lo_b_l.process(in_l)));
-                let yr = self.xtec_hi_b_r.process(self.xtec_mid_r.process(self.xtec_lo_b_r.process(in_r)));
-                ((yl * 1.06).tanh() / 1.04, (yr * 1.06).tanh() / 1.04)
+                let mut yl = self.xtec_hi_b_l.process(self.xtec_mid_l.process(self.xtec_lo_b_l.process(in_l)));
+                let mut yr = self.xtec_hi_b_r.process(self.xtec_mid_r.process(self.xtec_lo_b_r.process(in_r)));
+                if slot.xtec_transformer {
+                    yl = (yl * 1.15).tanh() / 1.10;
+                    yr = (yr * 1.15).tanh() / 1.10;
+                }
+                let g = db_to_linear(slot.xtec_gain_db.clamp(-12.0, 12.0));
+                (yl * g, yr * g)
             }
             _ => (in_l, in_r),
         }
@@ -1125,6 +1666,10 @@ impl FxSlotProcessor {
     ) -> (f32, f32) {
         self.last_gr_db = 0.0;
         self.last_band_gr_db = [0.0; 5];
+
+        if !slot.fx_active && !matches!(slot.fx_type, FxType::SoundMaxer | FxType::SubOctaver) {
+            return (in_l, in_r);
+        }
 
         match slot.fx_type {
             FxType::HallReverb
@@ -1179,6 +1724,9 @@ impl FxSlotProcessor {
             | FxType::XtecEq5
             | FxType::WaveDesigner
             | FxType::StereoExciter
+            | FxType::StereoEnhancer
+            | FxType::SoundMaxer
+            | FxType::GuitarAmp
             | FxType::TubeStage
             | FxType::SubOctaver
             | FxType::StereoImager => self.enhancer.process_stereo(in_l, in_r, slot, sample_rate),

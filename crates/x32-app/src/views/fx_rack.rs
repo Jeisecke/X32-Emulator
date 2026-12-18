@@ -10,9 +10,14 @@ use x32_core::{
 };
 use x32_dsp::{Biquad, SAMPLE_RATE};
 
+use crate::views::fx_faceplates::try_render_bespoke_faceplate;
 use crate::views::fx_help::{fx_guide, fx_overview_tooltip, fx_param_tooltip, geq_band_tooltip};
+use crate::views::fx_hw_widgets::{
+    draw_brushed_metal_plate, draw_jewel_led, draw_phillips_screw, draw_v_gradient,
+    draw_vintage_vu_meter, hw_pro_knob, lerp_color,
+};
 use crate::views::fx_presets::{apply_fx_default, presets_for_fx};
-use crate::widgets::{discrete_knob, led_button, x32_dial, LedColor};
+use crate::widgets::{discrete_knob, led_button, rotary_knob_hardware_plain, LedColor};
 
 #[derive(Clone, Copy)]
 struct RackTheme {
@@ -324,6 +329,39 @@ fn theme_for_fx(fx_type: FxType) -> RackTheme {
             subtitle: "APHEX AURAL HARMONIC",
             light_face: false,
         },
+        FxType::StereoEnhancer => RackTheme {
+            chassis_bg: Color32::from_rgb(218, 208, 136),
+            chassis_top: Color32::from_rgb(236, 228, 158),
+            ear_bg: Color32::from_rgb(186, 176, 108),
+            accent: Color32::from_rgb(245, 165, 35),
+            text_primary: Color32::from_rgb(22, 20, 14),
+            text_muted: Color32::from_rgb(78, 72, 46),
+            nameplate: "STEREO ENHANCER",
+            subtitle: "3-BAND HARMONIC & SPREAD",
+            light_face: true,
+        },
+        FxType::SoundMaxer => RackTheme {
+            chassis_bg: Color32::from_rgb(138, 14, 12),
+            chassis_top: Color32::from_rgb(198, 202, 208),
+            ear_bg: Color32::from_rgb(180, 184, 190),
+            accent: Color32::from_rgb(255, 232, 48),
+            text_primary: Color32::from_rgb(165, 18, 16),
+            text_muted: Color32::from_rgb(245, 215, 210),
+            nameplate: "SOUND MAXER",
+            subtitle: "BBE SONIC MAXIMIZER",
+            light_face: true,
+        },
+        FxType::GuitarAmp => RackTheme {
+            chassis_bg: Color32::from_rgb(48, 50, 54),
+            chassis_top: Color32::from_rgb(22, 24, 28),
+            ear_bg: Color32::from_rgb(16, 18, 22),
+            accent: Color32::from_rgb(65, 240, 75),
+            text_primary: Color32::from_rgb(244, 246, 250),
+            text_muted: Color32::from_rgb(175, 182, 192),
+            nameplate: "GUITAR AMP",
+            subtitle: "TUBE AMP + 4x12 CABINET",
+            light_face: false,
+        },
         FxType::TubeStage => RackTheme {
             chassis_bg: Color32::from_rgb(38, 28, 20),
             chassis_top: Color32::from_rgb(72, 50, 32),
@@ -369,18 +407,6 @@ fn theme_for_fx(fx_type: FxType) -> RackTheme {
             light_face: false,
         },
     }
-}
-
-fn draw_rack_screw(p: &egui::Painter, center: Pos2, r: f32) {
-    p.circle_filled(center, r, Color32::from_rgb(110, 118, 128));
-    p.circle_stroke(center, r, Stroke::new(0.8, Color32::from_rgb(25, 28, 34)));
-    p.line_segment(
-        [
-            Pos2::new(center.x - r * 0.65, center.y - r * 0.35),
-            Pos2::new(center.x + r * 0.65, center.y + r * 0.35),
-        ],
-        Stroke::new(1.0, Color32::from_rgb(30, 34, 40)),
-    );
 }
 
 fn draw_mini_meter_bar(p: &egui::Painter, rect: Rect, db: f32, active_col: Color32) {
@@ -467,7 +493,7 @@ fn render_fx_browser(
             *browser_open = false;
         }
         ui.label(
-            RichText::new(format!("EFFEKT-BROWSER — FX{} (32 Effekte + Bypass)", slot_idx + 1))
+            RichText::new(format!("EFFEKT-BROWSER — FX{} (35 Effekte + Bypass)", slot_idx + 1))
                 .strong()
                 .size(10.0)
                 .color(Color32::from_rgb(120, 210, 255)),
@@ -678,30 +704,48 @@ fn render_fx_home_rack(
                             Stroke::new(1.0, Color32::from_rgb(45, 55, 70))
                         };
 
-                        // Chassis & rack ears
-                        p.rect_filled(rect, 3.0, theme.chassis_bg);
+                        // Brushed metal chassis & 3D rack ears
+                        let top_c = lerp_color(theme.chassis_bg, Color32::WHITE, 0.08_f32);
+                        let bot_c = lerp_color(theme.chassis_bg, Color32::BLACK, 0.16_f32);
+                        draw_brushed_metal_plate(
+                            p,
+                            rect,
+                            top_c,
+                            theme.chassis_bg,
+                            bot_c,
+                            7,
+                            slot.fx_type == FxType::LeisureComp,
+                        );
                         let ear_l = Rect::from_min_max(
                             rect.min,
-                            Pos2::new(rect.left() + 10.0, rect.bottom()),
+                            Pos2::new(rect.left() + 10.0_f32, rect.bottom()),
                         );
                         let ear_r = Rect::from_min_max(
-                            Pos2::new(rect.right() - 10.0, rect.top()),
+                            Pos2::new(rect.right() - 10.0_f32, rect.top()),
                             rect.max,
                         );
-                        p.rect_filled(ear_l, 2.0, theme.ear_bg);
-                        p.rect_filled(ear_r, 2.0, theme.ear_bg);
-                        draw_rack_screw(p, Pos2::new(ear_l.center().x, rect.top() + 9.0), 2.5);
-                        draw_rack_screw(p, Pos2::new(ear_l.center().x, rect.bottom() - 9.0), 2.5);
-                        draw_rack_screw(p, Pos2::new(ear_r.center().x, rect.top() + 9.0), 2.5);
-                        draw_rack_screw(p, Pos2::new(ear_r.center().x, rect.bottom() - 9.0), 2.5);
+                        p.rect_filled(ear_l, 2.0_f32, theme.ear_bg);
+                        p.rect_filled(ear_r, 2.0_f32, theme.ear_bg);
+                        let dark_screws = matches!(slot.fx_type, FxType::LeisureComp | FxType::SoundMaxer);
+                        draw_phillips_screw(p, Pos2::new(ear_l.center().x, rect.top() + 9.0_f32), 2.8_f32, dark_screws);
+                        draw_phillips_screw(p, Pos2::new(ear_l.center().x, rect.bottom() - 9.0_f32), 2.8_f32, dark_screws);
+                        draw_phillips_screw(p, Pos2::new(ear_r.center().x, rect.top() + 9.0_f32), 2.8_f32, dark_screws);
+                        draw_phillips_screw(p, Pos2::new(ear_r.center().x, rect.bottom() - 9.0_f32), 2.8_f32, dark_screws);
 
                         // Top accent trim
                         let top_bar = Rect::from_min_max(
-                            Pos2::new(rect.left() + 10.0, rect.top()),
-                            Pos2::new(rect.right() - 10.0, rect.top() + 13.0),
+                            Pos2::new(rect.left() + 10.0_f32, rect.top()),
+                            Pos2::new(rect.right() - 10.0_f32, rect.top() + 13.0_f32),
                         );
-                        p.rect_filled(top_bar, 0.0, theme.chassis_top);
-                        p.rect_stroke(rect, 3.0, selected_border, StrokeKind::Inside);
+                        draw_v_gradient(
+                            p,
+                            top_bar,
+                            lerp_color(theme.chassis_top, Color32::WHITE, 0.12_f32),
+                            theme.chassis_top,
+                            lerp_color(theme.chassis_top, Color32::BLACK, 0.14_f32),
+                            0.0_f32,
+                        );
+                        p.rect_stroke(rect, 3.0_f32, selected_border, StrokeKind::Inside);
 
                         // Slot badge & unit name
                         let title_col = if theme.light_face {
@@ -805,6 +849,69 @@ fn draw_mini_emblem(
     band_gr: &[f32; 5],
     theme: RackTheme,
 ) {
+    // Bespoke miniature emblems for iconic hardware units
+    if slot.fx_type == FxType::SoundMaxer {
+        p.rect_filled(rect, 4.0_f32, Color32::from_rgb(138, 12, 10));
+        p.rect_stroke(rect, 4.0_f32, Stroke::new(1.0_f32, Color32::from_rgb(72, 8, 8)), StrokeKind::Inside);
+        let step = rect.width() / 7.0_f32;
+        for k in 0..6 {
+            let cx = rect.left() + (k as f32 + 1.0_f32) * step;
+            let cy = rect.center().y;
+            if k == 0 || k == 3 {
+                p.circle_filled(Pos2::new(cx - step * 0.48_f32, cy - 4.0_f32), 2.0_f32, Color32::from_rgb(255, 238, 40));
+            }
+            p.circle_filled(Pos2::new(cx, cy), 4.5_f32, Color32::from_rgb(185, 190, 198));
+            p.circle_stroke(Pos2::new(cx, cy), 4.5_f32, Stroke::new(0.8_f32, Color32::from_rgb(24, 26, 30)));
+        }
+        return;
+    }
+    if slot.fx_type == FxType::StereoEnhancer {
+        p.rect_filled(rect, 2.0_f32, Color32::from_rgb(232, 224, 152));
+        let step = rect.width() / 9.0_f32;
+        for k in 0..8 {
+            let cx = rect.left() + (k as f32 + 1.0_f32) * step;
+            p.circle_filled(Pos2::new(cx, rect.center().y), 3.6_f32, Color32::from_rgb(24, 24, 28));
+        }
+        return;
+    }
+    if slot.fx_type == FxType::GuitarAmp {
+        p.rect_filled(rect, 2.0_f32, Color32::from_rgb(54, 56, 60));
+        p.rect_stroke(rect, 2.0_f32, Stroke::new(1.0_f32, Color32::from_rgb(225, 228, 232)), StrokeKind::Inside);
+        let step = (rect.width() - 16.0_f32) / 8.0_f32;
+        for k in 0..8 {
+            let cx = rect.left() + 6.0_f32 + (k as f32 + 0.5_f32) * step;
+            p.circle_filled(Pos2::new(cx, rect.center().y), 3.2_f32, Color32::from_rgb(20, 22, 26));
+        }
+        p.circle_filled(
+            Pos2::new(rect.right() - 7.0_f32, rect.center().y),
+            3.2_f32,
+            if slot.amp_cabinet { Color32::from_rgb(65, 245, 70) } else { Color32::from_rgb(38, 60, 40) },
+        );
+        return;
+    }
+    if slot.fx_type == FxType::LeisureComp {
+        p.rect_filled(rect, 2.0_f32, Color32::from_rgb(176, 180, 184));
+        // Mini LA-2A red stripe + central yellow VU + two Bakelite knobs
+        p.line_segment(
+            [Pos2::new(rect.left() + 4.0_f32, rect.top() + 6.0_f32), Pos2::new(rect.left() + 20.0_f32, rect.top() + 6.0_f32)],
+            Stroke::new(2.0_f32, Color32::from_rgb(198, 22, 20)),
+        );
+        let vu = Rect::from_center_size(rect.center(), Vec2::new((rect.width() * 0.34_f32).clamp(22.0_f32, 38.0_f32), rect.height() - 5.0_f32));
+        p.rect_filled(vu, 1.5_f32, Color32::from_rgb(16, 18, 20));
+        let face = vu.shrink(2.0_f32);
+        p.rect_filled(face, 1.0_f32, Color32::from_rgb(244, 212, 92));
+        let pivot = Pos2::new(face.center().x, face.bottom());
+        let norm = (gr_db / 20.0_f32).clamp(0.0_f32, 1.0_f32);
+        let ang = -0.35_f32 * PI - norm * (0.30_f32 * PI);
+        p.line_segment(
+            [pivot, pivot + Vec2::new(ang.cos(), ang.sin()) * (face.height() * 0.9_f32)],
+            Stroke::new(1.3_f32, Color32::from_rgb(20, 20, 22)),
+        );
+        p.circle_filled(Pos2::new(rect.left() + rect.width() * 0.18_f32, rect.center().y + 3.0_f32), 5.0_f32, Color32::from_rgb(24, 26, 30));
+        p.circle_filled(Pos2::new(rect.right() - rect.width() * 0.18_f32, rect.center().y + 3.0_f32), 5.0_f32, Color32::from_rgb(24, 26, 30));
+        return;
+    }
+
     p.rect_filled(rect, 2.0, Color32::from_rgba_unmultiplied(10, 14, 20, 165));
     match slot.fx_type.category() {
         FxCategory::Dynamics => {
@@ -1077,65 +1184,88 @@ fn render_fx_slot_detail(
     let show_gr = slot.fx_type.category() == FxCategory::Dynamics;
 
     let overview_tip = fx_overview_tooltip(slot.fx_type);
-    draw_rack_chassis(ui, avail_w, theme, &overview_tip, in_db, out_db, gr_db, show_gr, |ui, inner_w| {
-        match slot.fx_type {
-            FxType::HallReverb
-            | FxType::VintageReverb
-            | FxType::PlateReverb
-            | FxType::VintageRoom
-            | FxType::Ambience
-            | FxType::GatedReverb => {
-                changed |= render_reverb_faceplate(ui, slot, in_db, out_db, theme, inner_w);
+    if let Some(bespoke_changed) = try_render_bespoke_faceplate(ui, slot, in_db, out_db, gr_db, band_gr, avail_w) {
+        return changed || bespoke_changed;
+    }
+
+    let mut fx_active = slot.fx_active;
+    let power_toggled = draw_rack_chassis(
+        ui,
+        avail_w,
+        theme,
+        &overview_tip,
+        &mut fx_active,
+        in_db,
+        out_db,
+        gr_db,
+        show_gr,
+        |ui, inner_w| {
+            match slot.fx_type {
+                FxType::HallReverb
+                | FxType::VintageReverb
+                | FxType::PlateReverb
+                | FxType::VintageRoom
+                | FxType::Ambience
+                | FxType::GatedReverb => {
+                    changed |= render_reverb_faceplate(ui, slot, in_db, out_db, theme, inner_w);
+                }
+                FxType::StereoDelay
+                | FxType::ThreeTapDelay
+                | FxType::ModulationDelay
+                | FxType::DelayChamber => {
+                    changed |= render_delay_faceplate(ui, slot, in_db, out_db, theme, inner_w);
+                }
+                FxType::VintageChorus
+                | FxType::StereoFlanger
+                | FxType::StereoPhaser
+                | FxType::TremoloPanner
+                | FxType::StereoPitch
+                | FxType::RotarySpeaker
+                | FxType::MoodFilter => {
+                    changed |= render_mod_faceplate(ui, slot, in_db, theme, inner_w);
+                }
+                FxType::UltimoComp
+                | FxType::LeisureComp
+                | FxType::FairComp
+                | FxType::Combinator
+                | FxType::PrecisionLimiter
+                | FxType::DeEsser => {
+                    changed |= render_dynamics_faceplate(ui, slot, in_db, out_db, gr_db, &band_gr, theme, inner_w);
+                }
+                FxType::DualGeq31 | FxType::TruEq31 => {
+                    changed |= render_geq_faceplate(ui, slot, meters, geq_band, theme, inner_w);
+                }
+                FxType::XtecEq1 | FxType::XtecEq5 => {
+                    changed |= render_xtec_faceplate(ui, slot, theme, inner_w);
+                }
+                FxType::WaveDesigner
+                | FxType::StereoExciter
+                | FxType::StereoEnhancer
+                | FxType::SoundMaxer
+                | FxType::GuitarAmp
+                | FxType::TubeStage
+                | FxType::SubOctaver
+                | FxType::StereoImager => {
+                    changed |= render_enhancer_faceplate(ui, slot, in_db, out_db, theme, inner_w);
+                }
+                FxType::Bypass => {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(18.0);
+                        ui.label(
+                            RichText::new("Slot steht auf BYPASS — Klicke oben auf '🔍 Info' für alle 35 X32-Effektgeräte.")
+                                .size(11.0)
+                                .color(theme.text_muted),
+                        );
+                        ui.add_space(18.0);
+                    });
+                }
             }
-            FxType::StereoDelay
-            | FxType::ThreeTapDelay
-            | FxType::ModulationDelay
-            | FxType::DelayChamber => {
-                changed |= render_delay_faceplate(ui, slot, in_db, out_db, theme, inner_w);
-            }
-            FxType::VintageChorus
-            | FxType::StereoFlanger
-            | FxType::StereoPhaser
-            | FxType::TremoloPanner
-            | FxType::StereoPitch
-            | FxType::RotarySpeaker
-            | FxType::MoodFilter => {
-                changed |= render_mod_faceplate(ui, slot, in_db, theme, inner_w);
-            }
-            FxType::UltimoComp
-            | FxType::LeisureComp
-            | FxType::FairComp
-            | FxType::Combinator
-            | FxType::PrecisionLimiter
-            | FxType::DeEsser => {
-                changed |= render_dynamics_faceplate(ui, slot, in_db, out_db, gr_db, &band_gr, theme, inner_w);
-            }
-            FxType::DualGeq31 | FxType::TruEq31 => {
-                changed |= render_geq_faceplate(ui, slot, meters, geq_band, theme, inner_w);
-            }
-            FxType::XtecEq1 | FxType::XtecEq5 => {
-                changed |= render_xtec_faceplate(ui, slot, theme, inner_w);
-            }
-            FxType::WaveDesigner
-            | FxType::StereoExciter
-            | FxType::TubeStage
-            | FxType::SubOctaver
-            | FxType::StereoImager => {
-                changed |= render_enhancer_faceplate(ui, slot, in_db, out_db, theme, inner_w);
-            }
-            FxType::Bypass => {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(18.0);
-                    ui.label(
-                        RichText::new("Slot steht auf BYPASS — Klicke oben auf 'Suchen & Info' für alle 32 X32-Effektgeräte.")
-                            .size(11.0)
-                            .color(theme.text_muted),
-                    );
-                    ui.add_space(18.0);
-                });
-            }
-        }
-    });
+        },
+    );
+    if power_toggled {
+        slot.fx_active = fx_active;
+        changed = true;
+    }
 
     changed
 }
@@ -1146,122 +1276,141 @@ fn draw_rack_chassis(
     avail_w: f32,
     theme: RackTheme,
     overview_tip: &str,
+    fx_active: &mut bool,
     in_db: [f32; 2],
     out_db: [f32; 2],
     gr_db: f32,
     show_gr: bool,
     body_fn: impl FnOnce(&mut Ui, f32),
-) {
-    let w = avail_w.max(240.0);
-    let ear_w = 14.0;
-    let meter_col_w = 34.0;
-    let header_h = 22.0;
-    let inner_w = (w - ear_w * 2.0 - meter_col_w - 14.0).max(160.0);
+) -> bool {
+    let mut power_toggled = false;
+    let w = avail_w.max(240.0_f32);
+    let ear_w = 16.0_f32;
+    let meter_col_w = 34.0_f32;
+    let header_h = 24.0_f32;
+    let inner_w = (w - ear_w * 2.0_f32 - meter_col_w - 14.0_f32).max(160.0_f32);
 
     let frame = egui::Frame::NONE
         .fill(theme.chassis_bg)
-        .stroke(Stroke::new(1.5, Color32::from_rgb(16, 18, 22)))
-        .corner_radius(4.0)
+        .stroke(Stroke::new(1.5_f32, Color32::from_rgb(14, 16, 20)))
+        .corner_radius(4.0_f32)
         .inner_margin(egui::Margin::symmetric(0, 0));
 
     let resp = frame.show(ui, |ui| {
         ui.set_min_width(w);
         ui.set_max_width(w);
 
-        // Top nameplate band
+        // Top brushed metallic nameplate band with clickable jewel power/active LED
         let (hdr_rect, hdr_resp) = ui.allocate_exact_size(Vec2::new(w, header_h), Sense::hover());
         let p = ui.painter();
-        p.rect_filled(
-            Rect::from_min_max(
-                Pos2::new(hdr_rect.left() + ear_w, hdr_rect.top()),
-                Pos2::new(hdr_rect.right() - ear_w, hdr_rect.bottom()),
-            ),
-            0.0,
+        let top_band = Rect::from_min_max(
+            Pos2::new(hdr_rect.left() + ear_w, hdr_rect.top()),
+            Pos2::new(hdr_rect.right() - ear_w, hdr_rect.bottom()),
+        );
+        draw_brushed_metal_plate(
+            p,
+            top_band,
+            lerp_color(theme.chassis_top, Color32::WHITE, 0.10_f32),
             theme.chassis_top,
+            lerp_color(theme.chassis_top, Color32::BLACK, 0.16_f32),
+            8,
+            false,
         );
-        // Pilot jewel power LED
-        p.circle_filled(
-            Pos2::new(hdr_rect.left() + ear_w + 12.0, hdr_rect.center().y),
-            3.5,
-            theme.accent,
-        );
+
+        // Interactive glowing jewel power/active indicator
+        let led_center = Pos2::new(hdr_rect.left() + ear_w + 13.0_f32, hdr_rect.center().y);
+        let led_hit = Rect::from_center_size(led_center, Vec2::splat(16.0_f32));
+        let led_resp = ui.interact(led_hit, ui.make_persistent_id(("fx_power_led", theme.nameplate)), Sense::click());
+        if led_resp.clicked() {
+            *fx_active = !*fx_active;
+            power_toggled = true;
+        }
+        draw_jewel_led(ui.painter(), led_center, 4.0_f32, theme.accent, *fx_active);
+        led_resp.on_hover_text(if *fx_active {
+            "Effekt AKTIV — Klick für Hardware-Bypass"
+        } else {
+            "Effekt im BYPASS — Klick zum Einschalten"
+        });
+
+        let p = ui.painter();
         p.text(
-            Pos2::new(hdr_rect.left() + ear_w + 22.0, hdr_rect.center().y),
+            Pos2::new(hdr_rect.left() + ear_w + 25.0_f32, hdr_rect.center().y),
             Align2::LEFT_CENTER,
             theme.nameplate,
-            FontId::proportional(11.0),
+            FontId::proportional(11.5_f32),
             theme.text_primary,
         );
         p.text(
-            Pos2::new(hdr_rect.right() - ear_w - 10.0, hdr_rect.center().y),
+            Pos2::new(hdr_rect.right() - ear_w - 10.0_f32, hdr_rect.center().y),
             Align2::RIGHT_CENTER,
             theme.subtitle,
-            FontId::monospace(8.5),
+            FontId::monospace(8.5_f32),
             theme.text_muted,
         );
         hdr_resp.on_hover_text(overview_tip);
 
         // Body row: Left ear margin | Interactive Controls | Stereo I/O & GR Meter Bank | Right ear margin
         ui.horizontal(|ui| {
-            ui.add_space(ear_w + 4.0);
+            ui.add_space(ear_w + 4.0_f32);
             ui.vertical(|ui| {
                 ui.set_min_width(inner_w);
                 ui.set_max_width(inner_w);
-                ui.add_space(4.0);
+                ui.add_space(4.0_f32);
                 body_fn(ui, inner_w);
-                ui.add_space(6.0);
+                ui.add_space(6.0_f32);
             });
 
             // Right-hand stereo I/O LED meter strip
-            let (m_rect, _) = ui.allocate_exact_size(Vec2::new(meter_col_w, 128.0), Sense::hover());
+            let (m_rect, _) = ui.allocate_exact_size(Vec2::new(meter_col_w, 132.0_f32), Sense::hover());
             let mp = ui.painter();
-            mp.rect_filled(m_rect, 2.0, Color32::from_rgb(14, 17, 22));
-            let bar_top = m_rect.top() + 14.0;
-            let bar_bot = m_rect.bottom() - 12.0;
+            mp.rect_filled(m_rect, 2.5_f32, Color32::from_rgb(10, 13, 18));
+            mp.rect_stroke(m_rect, 2.5_f32, Stroke::new(0.8_f32, Color32::from_rgb(44, 52, 66)), StrokeKind::Inside);
+            let bar_top = m_rect.top() + 14.0_f32;
+            let bar_bot = m_rect.bottom() - 12.0_f32;
             mp.text(
-                Pos2::new(m_rect.left() + 8.0, m_rect.top() + 7.0),
+                Pos2::new(m_rect.left() + 8.0_f32, m_rect.top() + 7.0_f32),
                 Align2::CENTER_CENTER,
                 "IN",
-                FontId::monospace(7.5),
+                FontId::monospace(7.5_f32),
                 Color32::from_rgb(130, 225, 160),
             );
             mp.text(
-                Pos2::new(m_rect.right() - 8.0, m_rect.top() + 7.0),
+                Pos2::new(m_rect.right() - 8.0_f32, m_rect.top() + 7.0_f32),
                 Align2::CENTER_CENTER,
                 "OUT",
-                FontId::monospace(7.5),
+                FontId::monospace(7.5_f32),
                 Color32::from_rgb(100, 195, 250),
             );
             draw_mini_meter_bar(
                 mp,
-                Rect::from_min_max(Pos2::new(m_rect.left() + 3.0, bar_top), Pos2::new(m_rect.left() + 7.0, bar_bot)),
+                Rect::from_min_max(Pos2::new(m_rect.left() + 3.0_f32, bar_top), Pos2::new(m_rect.left() + 7.0_f32, bar_bot)),
                 in_db[0],
                 Color32::from_rgb(80, 220, 125),
             );
             draw_mini_meter_bar(
                 mp,
-                Rect::from_min_max(Pos2::new(m_rect.left() + 9.0, bar_top), Pos2::new(m_rect.left() + 13.0, bar_bot)),
+                Rect::from_min_max(Pos2::new(m_rect.left() + 9.0_f32, bar_top), Pos2::new(m_rect.left() + 13.0_f32, bar_bot)),
                 in_db[1],
                 Color32::from_rgb(80, 220, 125),
             );
             draw_mini_meter_bar(
                 mp,
-                Rect::from_min_max(Pos2::new(m_rect.right() - 13.0, bar_top), Pos2::new(m_rect.right() - 9.0, bar_bot)),
+                Rect::from_min_max(Pos2::new(m_rect.right() - 13.0_f32, bar_top), Pos2::new(m_rect.right() - 9.0_f32, bar_bot)),
                 out_db[0],
                 Color32::from_rgb(80, 195, 250),
             );
             draw_mini_meter_bar(
                 mp,
-                Rect::from_min_max(Pos2::new(m_rect.right() - 7.0, bar_top), Pos2::new(m_rect.right() - 3.0, bar_bot)),
+                Rect::from_min_max(Pos2::new(m_rect.right() - 7.0_f32, bar_top), Pos2::new(m_rect.right() - 3.0_f32, bar_bot)),
                 out_db[1],
                 Color32::from_rgb(80, 195, 250),
             );
             if show_gr {
                 mp.text(
-                    Pos2::new(m_rect.center().x, m_rect.bottom() - 5.0),
+                    Pos2::new(m_rect.center().x, m_rect.bottom() - 5.0_f32),
                     Align2::CENTER_CENTER,
                     format!("-{gr_db:.1}"),
-                    FontId::monospace(7.5),
+                    FontId::monospace(7.5_f32),
                     Color32::from_rgb(245, 175, 55),
                 );
             }
@@ -1269,17 +1418,35 @@ fn draw_rack_chassis(
         });
     });
 
-    // Paint left & right 19" rack ears + corner screws over the outer edges
+    // Paint metallic 19" rack ears + 3D Phillips screws over the outer edges
     let outer = resp.response.rect;
     let p = ui.painter();
     let ear_l = Rect::from_min_max(outer.min, Pos2::new(outer.left() + ear_w, outer.bottom()));
     let ear_r = Rect::from_min_max(Pos2::new(outer.right() - ear_w, outer.top()), outer.max);
-    p.rect_filled(ear_l, 2.0, theme.ear_bg);
-    p.rect_filled(ear_r, 2.0, theme.ear_bg);
-    draw_rack_screw(p, Pos2::new(ear_l.center().x, outer.top() + 12.0), 3.5);
-    draw_rack_screw(p, Pos2::new(ear_l.center().x, outer.bottom() - 12.0), 3.5);
-    draw_rack_screw(p, Pos2::new(ear_r.center().x, outer.top() + 12.0), 3.5);
-    draw_rack_screw(p, Pos2::new(ear_r.center().x, outer.bottom() - 12.0), 3.5);
+    draw_brushed_metal_plate(
+        p,
+        ear_l,
+        lerp_color(theme.ear_bg, Color32::WHITE, 0.12_f32),
+        theme.ear_bg,
+        lerp_color(theme.ear_bg, Color32::BLACK, 0.20_f32),
+        8,
+        false,
+    );
+    draw_brushed_metal_plate(
+        p,
+        ear_r,
+        lerp_color(theme.ear_bg, Color32::WHITE, 0.12_f32),
+        theme.ear_bg,
+        lerp_color(theme.ear_bg, Color32::BLACK, 0.20_f32),
+        8,
+        false,
+    );
+    draw_phillips_screw(p, Pos2::new(ear_l.center().x, outer.top() + 14.0_f32), 4.0_f32, false);
+    draw_phillips_screw(p, Pos2::new(ear_l.center().x, outer.bottom() - 14.0_f32), 4.0_f32, false);
+    draw_phillips_screw(p, Pos2::new(ear_r.center().x, outer.top() + 14.0_f32), 4.0_f32, false);
+    draw_phillips_screw(p, Pos2::new(ear_r.center().x, outer.bottom() - 14.0_f32), 4.0_f32, false);
+    p.rect_stroke(outer, 4.0_f32, Stroke::new(1.4_f32, Color32::from_rgb(14, 16, 20)), StrokeKind::Inside);
+    power_toggled
 }
 
 fn draw_analog_vu_meter(
@@ -1292,95 +1459,17 @@ fn draw_analog_vu_meter(
     tooltip: &str,
 ) {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-    if !ui.is_rect_visible(rect) {
-        resp.on_hover_text(tooltip);
-        return;
+    if ui.is_rect_visible(rect) {
+        draw_vintage_vu_meter(
+            ui.painter(),
+            rect,
+            value_db,
+            is_gr,
+            warm_backlight,
+            title,
+            if is_gr { "GR" } else { "VU" },
+        );
     }
-    let p = ui.painter();
-
-    // Recessed bezel + warm cream/amber backlit meter face
-    p.rect_filled(rect, 4.0, Color32::from_rgb(22, 24, 28));
-    let face = rect.shrink(3.5);
-    let bg = if warm_backlight {
-        Color32::from_rgb(248, 224, 168)
-    } else {
-        Color32::from_rgb(232, 236, 240)
-    };
-    p.rect_filled(face, 3.0, bg);
-    p.rect_stroke(face, 3.0, Stroke::new(1.0, Color32::from_rgb(75, 70, 60)), StrokeKind::Inside);
-
-    let pivot = Pos2::new(face.center().x, face.bottom() + face.height() * 0.12);
-    let arc_r = face.height() * 0.85;
-
-    // VU arc (-0.72*PI to -0.28*PI upward)
-    let a_min = -0.72 * PI;
-    let a_max = -0.28 * PI;
-    let steps = 16usize;
-    let arc_pts: Vec<Pos2> = (0..=steps)
-        .map(|i| {
-            let a = a_min + (i as f32 / steps as f32) * (a_max - a_min);
-            pivot + Vec2::new(a.cos(), a.sin()) * arc_r
-        })
-        .collect();
-    p.add(Shape::line(arc_pts, Stroke::new(1.5, Color32::from_rgb(45, 42, 36))));
-
-    // Red overload/GR zone
-    let red_pts: Vec<Pos2> = (0..=5)
-        .map(|i| {
-            let t = i as f32 / 5.0;
-            let a = if is_gr {
-                a_min + t * 0.14 * PI
-            } else {
-                a_max - (1.0 - t) * 0.14 * PI
-            };
-            pivot + Vec2::new(a.cos(), a.sin()) * arc_r
-        })
-        .collect();
-    p.add(Shape::line(red_pts, Stroke::new(2.5, Color32::from_rgb(195, 38, 32))));
-
-    // Ticks + Scale title
-    for i in 0..=6 {
-        let a = a_min + (i as f32 / 6.0) * (a_max - a_min);
-        let p0 = pivot + Vec2::new(a.cos(), a.sin()) * (arc_r - 4.0);
-        let p1 = pivot + Vec2::new(a.cos(), a.sin()) * (arc_r + 2.0);
-        p.line_segment([p0, p1], Stroke::new(1.0, Color32::from_rgb(40, 38, 32)));
-    }
-    p.text(
-        Pos2::new(face.center().x, face.top() + 10.0),
-        Align2::CENTER_CENTER,
-        title,
-        FontId::monospace(8.5),
-        Color32::from_rgb(45, 40, 35),
-    );
-    p.text(
-        Pos2::new(face.center().x, face.bottom() - 8.0),
-        Align2::CENTER_CENTER,
-        if is_gr {
-            format!("-{value_db:.1} dB")
-        } else {
-            format!("{value_db:+.1} dB")
-        },
-        FontId::monospace(8.0),
-        Color32::from_rgb(70, 58, 45),
-    );
-
-    // Needle: in GR mode, rests at right (0 dB) and swings left as GR increases
-    let needle_norm = if is_gr {
-        1.0 - (value_db / 20.0).clamp(0.0, 1.0)
-    } else {
-        ((value_db + 24.0) / 27.0).clamp(0.0, 1.0)
-    };
-    let needle_ang = a_min + needle_norm * (a_max - a_min);
-    let tip = pivot + Vec2::new(needle_ang.cos(), needle_ang.sin()) * (arc_r + 3.0);
-    p.line_segment(
-        [pivot, tip],
-        Stroke::new(1.8, Color32::from_rgb(20, 20, 22)),
-    );
-    p.circle_filled(
-        Pos2::new(face.center().x, face.bottom() - 2.0),
-        4.0,
-        Color32::from_rgb(35, 35, 38),
-    );
     resp.on_hover_text(tooltip);
 }
 
@@ -1459,23 +1548,23 @@ fn render_reverb_faceplate(
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         let t = slot.fx_type;
-        changed |= x32_dial(ui, "PRE DLY", &mut slot.rev_pre_delay_ms, 0.0, 150.0, 22.0, "ms", theme.accent, 36.0, false, false)
+        changed |= hw_pro_knob(ui, "PRE DLY", &mut slot.rev_pre_delay_ms, 0.0, 150.0, 22.0, "ms", theme.accent, 36.0, false, false)
             .on_hover_text(fx_param_tooltip(t, "PRE DLY"))
             .changed();
-        changed |= x32_dial(ui, "DECAY", &mut slot.rev_decay_s, 0.3, 6.0, 1.6, "s", Color32::from_rgb(80, 195, 250), 36.0, false, false)
+        changed |= hw_pro_knob(ui, "DECAY", &mut slot.rev_decay_s, 0.3, 6.0, 1.6, "s", Color32::from_rgb(80, 195, 250), 36.0, false, false)
             .on_hover_text(fx_param_tooltip(t, "DECAY"))
             .changed();
-        changed |= x32_dial(ui, "SIZE", &mut slot.rev_size, 0.3, 1.3, 0.7, "", Color32::from_rgb(245, 190, 60), 36.0, false, false)
+        changed |= hw_pro_knob(ui, "SIZE", &mut slot.rev_size, 0.3, 1.3, 0.7, "", Color32::from_rgb(245, 190, 60), 36.0, false, false)
             .on_hover_text(fx_param_tooltip(t, "SIZE"))
             .changed();
         let mod_lbl = if t == FxType::GatedReverb { "HOLD" } else { "MOD" };
-        changed |= x32_dial(ui, mod_lbl, &mut slot.rev_mod_depth, 0.0, 1.0, 0.25, "%", Color32::from_rgb(215, 130, 245), 36.0, false, false)
+        changed |= hw_pro_knob(ui, mod_lbl, &mut slot.rev_mod_depth, 0.0, 1.0, 0.25, "%", Color32::from_rgb(215, 130, 245), 36.0, false, false)
             .on_hover_text(fx_param_tooltip(t, mod_lbl))
             .changed();
-        changed |= x32_dial(ui, "HI DAMP", &mut slot.rev_damp_hz, 1000.0, 18000.0, 6500.0, "Hz", Color32::from_rgb(80, 220, 145), 36.0, true, false)
+        changed |= hw_pro_knob(ui, "HI DAMP", &mut slot.rev_damp_hz, 1000.0, 18000.0, 6500.0, "Hz", Color32::from_rgb(80, 220, 145), 36.0, true, false)
             .on_hover_text(fx_param_tooltip(t, "HI DAMP"))
             .changed();
-        changed |= x32_dial(ui, "LOW CUT", &mut slot.rev_low_cut_hz, 20.0, 500.0, 120.0, "Hz", Color32::from_rgb(200, 210, 224), 36.0, true, false)
+        changed |= hw_pro_knob(ui, "LOW CUT", &mut slot.rev_low_cut_hz, 20.0, 500.0, 120.0, "Hz", Color32::from_rgb(200, 210, 224), 36.0, true, false)
             .on_hover_text(fx_param_tooltip(t, "LOW CUT"))
             .changed();
     });
@@ -1548,38 +1637,38 @@ fn render_delay_faceplate(
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         let t = slot.fx_type;
-        changed |= x32_dial(ui, "TIME L", &mut slot.dly_time_l_ms, 10.0, 1500.0, 360.0, "ms", Color32::from_rgb(80, 235, 145), 36.0, true, false)
+        changed |= hw_pro_knob(ui, "TIME L", &mut slot.dly_time_l_ms, 10.0, 1500.0, 360.0, "ms", Color32::from_rgb(80, 235, 145), 36.0, true, false)
             .on_hover_text(fx_param_tooltip(t, "TIME L"))
             .changed();
-        changed |= x32_dial(ui, "TIME R", &mut slot.dly_time_r_ms, 10.0, 1500.0, 480.0, "ms", Color32::from_rgb(80, 195, 250), 36.0, true, false)
+        changed |= hw_pro_knob(ui, "TIME R", &mut slot.dly_time_r_ms, 10.0, 1500.0, 480.0, "ms", Color32::from_rgb(80, 195, 250), 36.0, true, false)
             .on_hover_text(fx_param_tooltip(t, "TIME R"))
             .changed();
-        changed |= x32_dial(ui, "FEEDBACK", &mut slot.dly_feedback, 0.0, 0.88, 0.32, "%", Color32::from_rgb(245, 185, 55), 36.0, false, false)
+        changed |= hw_pro_knob(ui, "FEEDBACK", &mut slot.dly_feedback, 0.0, 0.88, 0.32, "%", Color32::from_rgb(245, 185, 55), 36.0, false, false)
             .on_hover_text(fx_param_tooltip(t, "FEEDBACK"))
             .changed();
         if t == FxType::DelayChamber {
-            changed |= x32_dial(ui, "DECAY", &mut slot.rev_decay_s, 0.4, 5.0, 1.6, "s", Color32::from_rgb(120, 200, 255), 36.0, false, false)
+            changed |= hw_pro_knob(ui, "DECAY", &mut slot.rev_decay_s, 0.4, 5.0, 1.6, "s", Color32::from_rgb(120, 200, 255), 36.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "DECAY"))
                 .changed();
-            changed |= x32_dial(ui, "HI CUT", &mut slot.dly_hi_cut_hz, 800.0, 16000.0, 5500.0, "Hz", Color32::from_rgb(245, 120, 120), 36.0, true, false)
+            changed |= hw_pro_knob(ui, "HI CUT", &mut slot.dly_hi_cut_hz, 800.0, 16000.0, 5500.0, "Hz", Color32::from_rgb(245, 120, 120), 36.0, true, false)
                 .on_hover_text(fx_param_tooltip(t, "HI CUT"))
                 .changed();
-            changed |= x32_dial(ui, "DLY<>CHM", &mut slot.fx_mix, 0.0, 1.0, 0.5, "%", Color32::from_rgb(235, 145, 250), 36.0, false, false)
+            changed |= hw_pro_knob(ui, "DLY<>CHM", &mut slot.fx_mix, 0.0, 1.0, 0.5, "%", Color32::from_rgb(235, 145, 250), 36.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "DLY<>CHM"))
                 .changed();
         } else {
-            changed |= x32_dial(ui, "CROSS FB", &mut slot.dly_cross_fb, 0.0, 0.55, 0.15, "%", Color32::from_rgb(210, 220, 232), 36.0, false, false)
+            changed |= hw_pro_knob(ui, "CROSS FB", &mut slot.dly_cross_fb, 0.0, 0.55, 0.15, "%", Color32::from_rgb(210, 220, 232), 36.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "CROSS FB"))
                 .changed();
-            changed |= x32_dial(ui, "HI CUT", &mut slot.dly_hi_cut_hz, 800.0, 16000.0, 5500.0, "Hz", Color32::from_rgb(245, 120, 120), 36.0, true, false)
+            changed |= hw_pro_knob(ui, "HI CUT", &mut slot.dly_hi_cut_hz, 800.0, 16000.0, 5500.0, "Hz", Color32::from_rgb(245, 120, 120), 36.0, true, false)
                 .on_hover_text(fx_param_tooltip(t, "HI CUT"))
                 .changed();
             if t == FxType::ThreeTapDelay {
-                changed |= x32_dial(ui, "TAP 3", &mut slot.dly_tap3_factor, 0.15, 0.95, 0.5, "", Color32::from_rgb(235, 145, 250), 36.0, false, false)
+                changed |= hw_pro_knob(ui, "TAP 3", &mut slot.dly_tap3_factor, 0.15, 0.95, 0.5, "", Color32::from_rgb(235, 145, 250), 36.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "TAP 3"))
                     .changed();
             } else if t == FxType::ModulationDelay {
-                changed |= x32_dial(ui, "MOD DEPTH", &mut slot.dly_tap3_factor, 0.0, 1.0, 0.4, "%", Color32::from_rgb(235, 145, 250), 36.0, false, false)
+                changed |= hw_pro_knob(ui, "MOD DEPTH", &mut slot.dly_tap3_factor, 0.0, 1.0, 0.4, "%", Color32::from_rgb(235, 145, 250), 36.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "MOD DEPTH"))
                     .changed();
             }
@@ -1608,7 +1697,8 @@ fn render_mod_faceplate(
             | FxType::StereoPhaser
             | FxType::TremoloPanner
     ) {
-        ui.ctx().request_repaint();
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(33));
     }
 
     if ui.is_rect_visible(vrect) {
@@ -1725,73 +1815,73 @@ fn render_mod_faceplate(
     ui.add_space(4.0);
     if t == FxType::StereoPitch {
         ui.horizontal_wrapped(|ui| {
-            changed |= x32_dial(ui, "SEMI", &mut slot.pitch_semitones, -12.0, 12.0, 0.0, "st", theme.accent, 38.0, false, true)
+            changed |= hw_pro_knob(ui, "SEMI", &mut slot.pitch_semitones, -12.0, 12.0, 0.0, "st", theme.accent, 38.0, false, true)
                 .on_hover_text(fx_param_tooltip(t, "SEMI"))
                 .changed();
-            changed |= x32_dial(ui, "DETUNE", &mut slot.pitch_cents, -50.0, 50.0, 12.0, "ct", Color32::from_rgb(245, 185, 65), 38.0, false, true)
+            changed |= hw_pro_knob(ui, "DETUNE", &mut slot.pitch_cents, -50.0, 50.0, 12.0, "ct", Color32::from_rgb(245, 185, 65), 38.0, false, true)
                 .on_hover_text(fx_param_tooltip(t, "DETUNE"))
                 .changed();
-            changed |= x32_dial(ui, "MIX", &mut slot.cho_mix, 0.0, 1.0, 0.5, "%", Color32::from_rgb(80, 220, 140), 38.0, false, false)
+            changed |= hw_pro_knob(ui, "MIX", &mut slot.cho_mix, 0.0, 1.0, 0.5, "%", Color32::from_rgb(80, 220, 140), 38.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "MIX"))
                 .changed();
         });
     } else if t == FxType::RotarySpeaker {
         ui.horizontal_wrapped(|ui| {
-            changed |= x32_dial(ui, "RATE", &mut slot.cho_rate_hz, 0.4, 7.0, 0.85, "Hz", theme.accent, 36.0, true, false)
+            changed |= hw_pro_knob(ui, "RATE", &mut slot.cho_rate_hz, 0.4, 7.0, 0.85, "Hz", theme.accent, 36.0, true, false)
                 .on_hover_text(fx_param_tooltip(t, "RATE"))
                 .changed();
-            changed |= x32_dial(ui, "DEPTH", &mut slot.cho_depth, 0.0, 1.0, 0.70, "%", Color32::from_rgb(80, 195, 250), 36.0, false, false)
+            changed |= hw_pro_knob(ui, "DEPTH", &mut slot.cho_depth, 0.0, 1.0, 0.70, "%", Color32::from_rgb(80, 195, 250), 36.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "DEPTH"))
                 .changed();
-            changed |= x32_dial(ui, "DRIVE", &mut slot.dyn_extra, 0.0, 1.0, 0.35, "%", Color32::from_rgb(245, 145, 65), 36.0, false, false)
+            changed |= hw_pro_knob(ui, "DRIVE", &mut slot.dyn_extra, 0.0, 1.0, 0.35, "%", Color32::from_rgb(245, 145, 65), 36.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "DRIVE"))
                 .changed();
-            changed |= x32_dial(ui, "MIX", &mut slot.cho_mix, 0.0, 1.0, 0.90, "%", Color32::from_rgb(80, 220, 145), 36.0, false, false)
+            changed |= hw_pro_knob(ui, "MIX", &mut slot.cho_mix, 0.0, 1.0, 0.90, "%", Color32::from_rgb(80, 220, 145), 36.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "MIX"))
                 .changed();
         });
     } else if t == FxType::MoodFilter {
         ui.horizontal_wrapped(|ui| {
-            changed |= x32_dial(ui, "CUTOFF", &mut slot.mod_tone_hz, 80.0, 12000.0, 900.0, "Hz", theme.accent, 34.0, true, false)
+            changed |= hw_pro_knob(ui, "CUTOFF", &mut slot.mod_tone_hz, 80.0, 12000.0, 900.0, "Hz", theme.accent, 34.0, true, false)
                 .on_hover_text(fx_param_tooltip(t, "CUTOFF"))
                 .changed();
-            changed |= x32_dial(ui, "RESO", &mut slot.mod_feedback, 0.0, 0.85, 0.45, "%", Color32::from_rgb(245, 175, 55), 34.0, false, false)
+            changed |= hw_pro_knob(ui, "RESO", &mut slot.mod_feedback, 0.0, 0.85, 0.45, "%", Color32::from_rgb(245, 175, 55), 34.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "FEEDBACK"))
                 .changed();
-            changed |= x32_dial(ui, "ENV DEPTH", &mut slot.dyn_extra, 0.0, 1.0, 0.55, "%", Color32::from_rgb(80, 220, 145), 34.0, false, false)
+            changed |= hw_pro_knob(ui, "ENV DEPTH", &mut slot.dyn_extra, 0.0, 1.0, 0.55, "%", Color32::from_rgb(80, 220, 145), 34.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "ENV DEPTH"))
                 .changed();
-            changed |= x32_dial(ui, "RATE", &mut slot.cho_rate_hz, 0.08, 8.0, 0.65, "Hz", Color32::from_rgb(80, 195, 250), 34.0, true, false)
+            changed |= hw_pro_knob(ui, "RATE", &mut slot.cho_rate_hz, 0.08, 8.0, 0.65, "Hz", Color32::from_rgb(80, 195, 250), 34.0, true, false)
                 .on_hover_text(fx_param_tooltip(t, "RATE"))
                 .changed();
-            changed |= x32_dial(ui, "DEPTH", &mut slot.cho_depth, 0.0, 1.0, 0.35, "%", Color32::from_rgb(175, 145, 250), 34.0, false, false)
+            changed |= hw_pro_knob(ui, "DEPTH", &mut slot.cho_depth, 0.0, 1.0, 0.35, "%", Color32::from_rgb(175, 145, 250), 34.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "DEPTH"))
                 .changed();
-            changed |= x32_dial(ui, "MIX", &mut slot.cho_mix, 0.0, 1.0, 0.85, "%", Color32::from_rgb(200, 215, 230), 34.0, false, false)
+            changed |= hw_pro_knob(ui, "MIX", &mut slot.cho_mix, 0.0, 1.0, 0.85, "%", Color32::from_rgb(200, 215, 230), 34.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "MIX"))
                 .changed();
         });
     } else {
         ui.horizontal_wrapped(|ui| {
-            changed |= x32_dial(ui, "RATE", &mut slot.cho_rate_hz, 0.08, 8.0, 0.65, "Hz", theme.accent, 36.0, true, false)
+            changed |= hw_pro_knob(ui, "RATE", &mut slot.cho_rate_hz, 0.08, 8.0, 0.65, "Hz", theme.accent, 36.0, true, false)
                 .on_hover_text(fx_param_tooltip(t, "RATE"))
                 .changed();
-            changed |= x32_dial(ui, "DEPTH", &mut slot.cho_depth, 0.0, 1.0, 0.55, "%", Color32::from_rgb(80, 195, 250), 36.0, false, false)
+            changed |= hw_pro_knob(ui, "DEPTH", &mut slot.cho_depth, 0.0, 1.0, 0.55, "%", Color32::from_rgb(80, 195, 250), 36.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "DEPTH"))
                 .changed();
             if matches!(t, FxType::StereoFlanger | FxType::StereoPhaser | FxType::TremoloPanner) {
                 let fb_lbl = if t == FxType::TremoloPanner { "PAN PHASE" } else { "FEEDBACK" };
                 let (min, max) = if t == FxType::TremoloPanner { (0.0, 1.0) } else { (0.0, 0.85) };
-                changed |= x32_dial(ui, fb_lbl, &mut slot.mod_feedback, min, max, 0.35, "%", Color32::from_rgb(245, 175, 55), 36.0, false, false)
+                changed |= hw_pro_knob(ui, fb_lbl, &mut slot.mod_feedback, min, max, 0.35, "%", Color32::from_rgb(245, 175, 55), 36.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, fb_lbl))
                     .changed();
             }
             if t == FxType::StereoPhaser {
-                changed |= x32_dial(ui, "SWEEP HZ", &mut slot.mod_tone_hz, 800.0, 6000.0, 3500.0, "Hz", Color32::from_rgb(235, 130, 250), 36.0, true, false)
+                changed |= hw_pro_knob(ui, "SWEEP HZ", &mut slot.mod_tone_hz, 800.0, 6000.0, 3500.0, "Hz", Color32::from_rgb(235, 130, 250), 36.0, true, false)
                     .on_hover_text(fx_param_tooltip(t, "SWEEP HZ"))
                     .changed();
             }
-            changed |= x32_dial(ui, "MIX", &mut slot.cho_mix, 0.0, 1.0, 0.85, "%", Color32::from_rgb(80, 220, 145), 36.0, false, false)
+            changed |= hw_pro_knob(ui, "MIX", &mut slot.cho_mix, 0.0, 1.0, 0.85, "%", Color32::from_rgb(80, 220, 145), 36.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "MIX"))
                 .changed();
         });
@@ -1864,19 +1954,19 @@ fn render_dynamics_faceplate(
                 draw_mini_dyn_transfer(ui, slot.dyn_threshold_db, slot.dyn_ratio, in_peak + slot.dyn_input_db, gr_db, theme.accent);
                 ui.vertical(|ui| {
                     ui.horizontal_wrapped(|ui| {
-                        changed |= x32_dial(ui, "INPUT", &mut slot.dyn_input_db, -12.0, 24.0, 0.0, "dB", theme.accent, 34.0, false, false)
+                        changed |= hw_pro_knob(ui, "INPUT", &mut slot.dyn_input_db, -12.0, 24.0, 0.0, "dB", theme.accent, 34.0, false, false)
                             .on_hover_text(fx_param_tooltip(t, "INPUT"))
                             .changed();
-                        changed |= x32_dial(ui, "THRESH", &mut slot.dyn_threshold_db, -36.0, 0.0, -10.0, "dB", Color32::from_rgb(80, 195, 250), 34.0, false, false)
+                        changed |= hw_pro_knob(ui, "THRESH", &mut slot.dyn_threshold_db, -36.0, 0.0, -10.0, "dB", Color32::from_rgb(80, 195, 250), 34.0, false, false)
                             .on_hover_text(fx_param_tooltip(t, "THRESH"))
                             .changed();
-                        changed |= x32_dial(ui, "ATTACK", &mut slot.dyn_attack, 0.0, 1.0, 0.5, "", Color32::from_rgb(210, 220, 232), 34.0, false, false)
+                        changed |= hw_pro_knob(ui, "ATTACK", &mut slot.dyn_attack, 0.0, 1.0, 0.5, "", Color32::from_rgb(210, 220, 232), 34.0, false, false)
                             .on_hover_text(fx_param_tooltip(t, "ATTACK"))
                             .changed();
-                        changed |= x32_dial(ui, "RELEASE", &mut slot.dyn_release, 0.0, 1.0, 0.5, "", Color32::from_rgb(210, 220, 232), 34.0, false, false)
+                        changed |= hw_pro_knob(ui, "RELEASE", &mut slot.dyn_release, 0.0, 1.0, 0.5, "", Color32::from_rgb(210, 220, 232), 34.0, false, false)
                             .on_hover_text(fx_param_tooltip(t, "RELEASE"))
                             .changed();
-                        changed |= x32_dial(ui, "OUTPUT", &mut slot.dyn_output_db, -12.0, 18.0, 0.0, "dB", Color32::from_rgb(80, 220, 145), 34.0, false, true)
+                        changed |= hw_pro_knob(ui, "OUTPUT", &mut slot.dyn_output_db, -12.0, 18.0, 0.0, "dB", Color32::from_rgb(80, 220, 145), 34.0, false, true)
                             .on_hover_text(fx_param_tooltip(t, "OUTPUT"))
                             .changed();
                     });
@@ -1906,13 +1996,13 @@ fn render_dynamics_faceplate(
                 draw_analog_vu_meter(ui, Vec2::new(108.0, 68.0), gr_db, true, true, "T4 OPTO GR", fx_param_tooltip(t, "VU_GR"));
                 let r_opto = if slot.dyn_knee_or_bias >= 0.5 { 15.0 } else { 3.5 };
                 draw_mini_dyn_transfer(ui, slot.dyn_threshold_db, r_opto, in_peak + slot.dyn_input_db, gr_db, theme.accent);
-                changed |= x32_dial(ui, "PEAK RED", &mut slot.dyn_input_db, -12.0, 24.0, 4.0, "dB", theme.accent, 38.0, false, false)
+                changed |= hw_pro_knob(ui, "PEAK RED", &mut slot.dyn_input_db, -12.0, 24.0, 4.0, "dB", theme.accent, 38.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "PEAK RED"))
                     .changed();
-                changed |= x32_dial(ui, "THRESH", &mut slot.dyn_threshold_db, -36.0, 0.0, -12.0, "dB", Color32::from_rgb(60, 140, 210), 36.0, false, false)
+                changed |= hw_pro_knob(ui, "THRESH", &mut slot.dyn_threshold_db, -36.0, 0.0, -12.0, "dB", Color32::from_rgb(60, 140, 210), 36.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "THRESH"))
                     .changed();
-                changed |= x32_dial(ui, "GAIN", &mut slot.dyn_output_db, -12.0, 18.0, 2.0, "dB", Color32::from_rgb(55, 165, 95), 38.0, false, true)
+                changed |= hw_pro_knob(ui, "GAIN", &mut slot.dyn_output_db, -12.0, 18.0, 2.0, "dB", Color32::from_rgb(55, 165, 95), 38.0, false, true)
                     .on_hover_text(fx_param_tooltip(t, "GAIN"))
                     .changed();
                 ui.vertical(|ui| {
@@ -1932,7 +2022,7 @@ fn render_dynamics_faceplate(
                     }
                     lim_r.on_hover_text(fx_param_tooltip(t, "MODE_LIMIT"));
                     ui.add_space(2.0);
-                    changed |= x32_dial(ui, "MIX", &mut slot.fx_mix, 0.0, 1.0, 1.0, "%", Color32::from_rgb(80, 195, 250), 30.0, false, false)
+                    changed |= hw_pro_knob(ui, "MIX", &mut slot.fx_mix, 0.0, 1.0, 1.0, "%", Color32::from_rgb(80, 195, 250), 30.0, false, false)
                         .on_hover_text(fx_param_tooltip(t, "MIX"))
                         .changed();
                 });
@@ -1942,19 +2032,19 @@ fn render_dynamics_faceplate(
             ui.horizontal_wrapped(|ui| {
                 draw_analog_vu_meter(ui, Vec2::new(104.0, 68.0), gr_db, true, true, "670 GR", fx_param_tooltip(t, "VU_GR"));
                 draw_mini_dyn_transfer(ui, slot.dyn_threshold_db, slot.dyn_ratio, in_peak + slot.dyn_input_db, gr_db, theme.accent);
-                changed |= x32_dial(ui, "INPUT", &mut slot.dyn_input_db, -12.0, 20.0, 2.0, "dB", theme.accent, 34.0, false, false)
+                changed |= hw_pro_knob(ui, "INPUT", &mut slot.dyn_input_db, -12.0, 20.0, 2.0, "dB", theme.accent, 34.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "INPUT"))
                     .changed();
-                changed |= x32_dial(ui, "THRESH", &mut slot.dyn_threshold_db, -32.0, 0.0, -10.0, "dB", Color32::from_rgb(80, 195, 250), 34.0, false, false)
+                changed |= hw_pro_knob(ui, "THRESH", &mut slot.dyn_threshold_db, -32.0, 0.0, -10.0, "dB", Color32::from_rgb(80, 195, 250), 34.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "THRESH"))
                     .changed();
-                changed |= x32_dial(ui, "BIAS", &mut slot.dyn_ratio, 2.0, 16.0, 6.0, "", Color32::from_rgb(235, 185, 85), 34.0, false, false)
+                changed |= hw_pro_knob(ui, "BIAS", &mut slot.dyn_ratio, 2.0, 16.0, 6.0, "", Color32::from_rgb(235, 185, 85), 34.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "BIAS"))
                     .changed();
-                changed |= x32_dial(ui, "TIME CONST", &mut slot.dyn_release, 0.0, 1.0, 0.4, "", Color32::from_rgb(210, 220, 230), 34.0, false, false)
+                changed |= hw_pro_knob(ui, "TIME CONST", &mut slot.dyn_release, 0.0, 1.0, 0.4, "", Color32::from_rgb(210, 220, 230), 34.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "TIME CONST"))
                     .changed();
-                changed |= x32_dial(ui, "OUTPUT", &mut slot.dyn_output_db, -12.0, 16.0, 0.0, "dB", Color32::from_rgb(80, 220, 145), 34.0, false, true)
+                changed |= hw_pro_knob(ui, "OUTPUT", &mut slot.dyn_output_db, -12.0, 16.0, 0.0, "dB", Color32::from_rgb(80, 220, 145), 34.0, false, true)
                     .on_hover_text(fx_param_tooltip(t, "OUTPUT"))
                     .changed();
             });
@@ -1992,19 +2082,19 @@ fn render_dynamics_faceplate(
                     }
                 }
                 brect_resp.on_hover_text(fx_param_tooltip(t, "BAND_METERS"));
-                changed |= x32_dial(ui, "THRESH", &mut slot.dyn_threshold_db, -36.0, 0.0, -12.0, "dB", theme.accent, 36.0, false, false)
+                changed |= hw_pro_knob(ui, "THRESH", &mut slot.dyn_threshold_db, -36.0, 0.0, -12.0, "dB", theme.accent, 36.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "THRESH"))
                     .changed();
-                changed |= x32_dial(ui, "RATIO", &mut slot.dyn_ratio, 1.2, 10.0, 3.5, ":1", Color32::from_rgb(245, 185, 55), 36.0, false, false)
+                changed |= hw_pro_knob(ui, "RATIO", &mut slot.dyn_ratio, 1.2, 10.0, 3.5, ":1", Color32::from_rgb(245, 185, 55), 36.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "RATIO"))
                     .changed();
-                changed |= x32_dial(ui, "SPECTRAL", &mut slot.dyn_knee_or_bias, 0.0, 1.0, 0.5, "", Color32::from_rgb(225, 145, 250), 36.0, false, true)
+                changed |= hw_pro_knob(ui, "SPECTRAL", &mut slot.dyn_knee_or_bias, 0.0, 1.0, 0.5, "", Color32::from_rgb(225, 145, 250), 36.0, false, true)
                     .on_hover_text(fx_param_tooltip(t, "SPECTRAL"))
                     .changed();
-                changed |= x32_dial(ui, "MAKEUP", &mut slot.dyn_output_db, -12.0, 18.0, 2.0, "dB", Color32::from_rgb(80, 220, 145), 36.0, false, true)
+                changed |= hw_pro_knob(ui, "MAKEUP", &mut slot.dyn_output_db, -12.0, 18.0, 2.0, "dB", Color32::from_rgb(80, 220, 145), 36.0, false, true)
                     .on_hover_text(fx_param_tooltip(t, "MAKEUP"))
                     .changed();
-                changed |= x32_dial(ui, "MIX", &mut slot.fx_mix, 0.0, 1.0, 1.0, "%", Color32::from_rgb(200, 215, 230), 36.0, false, false)
+                changed |= hw_pro_knob(ui, "MIX", &mut slot.fx_mix, 0.0, 1.0, 1.0, "%", Color32::from_rgb(200, 215, 230), 36.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "MIX"))
                     .changed();
             });
@@ -2013,16 +2103,16 @@ fn render_dynamics_faceplate(
             ui.horizontal_wrapped(|ui| {
                 draw_analog_vu_meter(ui, Vec2::new(100.0, 68.0), gr_db, true, false, "LIMIT GR", fx_param_tooltip(t, "VU_GR"));
                 draw_mini_dyn_transfer(ui, slot.dyn_threshold_db, 100.0, in_peak + slot.dyn_input_db, gr_db, theme.accent);
-                changed |= x32_dial(ui, "INPUT", &mut slot.dyn_input_db, -12.0, 24.0, 0.0, "dB", Color32::from_rgb(245, 185, 55), 36.0, false, false)
+                changed |= hw_pro_knob(ui, "INPUT", &mut slot.dyn_input_db, -12.0, 24.0, 0.0, "dB", Color32::from_rgb(245, 185, 55), 36.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "INPUT"))
                     .changed();
-                changed |= x32_dial(ui, "THRESH", &mut slot.dyn_threshold_db, -30.0, 0.0, -6.0, "dB", theme.accent, 36.0, false, false)
+                changed |= hw_pro_knob(ui, "THRESH", &mut slot.dyn_threshold_db, -30.0, 0.0, -6.0, "dB", theme.accent, 36.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "THRESH"))
                     .changed();
-                changed |= x32_dial(ui, "CEILING", &mut slot.dyn_output_db, -12.0, 0.0, -0.3, "dB", Color32::from_rgb(80, 220, 145), 36.0, false, false)
+                changed |= hw_pro_knob(ui, "CEILING", &mut slot.dyn_output_db, -12.0, 0.0, -0.3, "dB", Color32::from_rgb(80, 220, 145), 36.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "CEILING"))
                     .changed();
-                changed |= x32_dial(ui, "MIX", &mut slot.fx_mix, 0.0, 1.0, 1.0, "%", Color32::from_rgb(200, 215, 230), 34.0, false, false)
+                changed |= hw_pro_knob(ui, "MIX", &mut slot.fx_mix, 0.0, 1.0, 1.0, "%", Color32::from_rgb(200, 215, 230), 34.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "MIX"))
                     .changed();
             });
@@ -2063,13 +2153,13 @@ fn render_dynamics_faceplate(
                     );
                 }
                 sresp.on_hover_text("Live S-Laut-Absenkung (High-Shelf Cut im eingestellten Zisch-Band)");
-                changed |= x32_dial(ui, "FREQ", &mut slot.mod_tone_hz, 2200.0, 11000.0, 6200.0, "Hz", theme.accent, 36.0, true, false)
+                changed |= hw_pro_knob(ui, "FREQ", &mut slot.mod_tone_hz, 2200.0, 11000.0, 6200.0, "Hz", theme.accent, 36.0, true, false)
                     .on_hover_text(fx_param_tooltip(t, "FREQ"))
                     .changed();
-                changed |= x32_dial(ui, "THRESH", &mut slot.dyn_threshold_db, -42.0, 0.0, -18.0, "dB", Color32::from_rgb(80, 195, 250), 36.0, false, false)
+                changed |= hw_pro_knob(ui, "THRESH", &mut slot.dyn_threshold_db, -42.0, 0.0, -18.0, "dB", Color32::from_rgb(80, 195, 250), 36.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "THRESH"))
                     .changed();
-                changed |= x32_dial(ui, "MAX CUT", &mut slot.dyn_ratio, 1.0, 18.0, 10.0, "dB", Color32::from_rgb(245, 130, 95), 36.0, false, false)
+                changed |= hw_pro_knob(ui, "MAX CUT", &mut slot.dyn_ratio, 1.0, 18.0, 10.0, "dB", Color32::from_rgb(245, 130, 95), 36.0, false, false)
                     .on_hover_text(fx_param_tooltip(t, "MAX CUT"))
                     .changed();
             });
@@ -2469,44 +2559,44 @@ fn render_xtec_faceplate(
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         if t == FxType::XtecEq1 {
-            changed |= x32_dial(ui, "LO FREQ", &mut slot.rev_low_cut_hz, 20.0, 120.0, 60.0, "Hz", Color32::from_rgb(200, 210, 224), 32.0, true, false)
+            changed |= hw_pro_knob(ui, "LO FREQ", &mut slot.rev_low_cut_hz, 20.0, 120.0, 60.0, "Hz", Color32::from_rgb(200, 210, 224), 32.0, true, false)
                 .on_hover_text(fx_param_tooltip(t, "LOW CUT"))
                 .changed();
-            changed |= x32_dial(ui, "LO BOOST", &mut slot.dyn_input_db, 0.0, 12.0, 3.0, "dB", theme.accent, 34.0, false, false)
+            changed |= hw_pro_knob(ui, "LO BOOST", &mut slot.dyn_input_db, 0.0, 12.0, 3.0, "dB", theme.accent, 34.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "INPUT"))
                 .changed();
-            changed |= x32_dial(ui, "LO ATTEN", &mut slot.dyn_extra, 0.0, 1.0, 0.25, "%", Color32::from_rgb(245, 130, 95), 34.0, false, false)
+            changed |= hw_pro_knob(ui, "LO ATTEN", &mut slot.dyn_extra, 0.0, 1.0, 0.25, "%", Color32::from_rgb(245, 130, 95), 34.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "LO ATTEN"))
                 .changed();
-            changed |= x32_dial(ui, "BANDW", &mut slot.dyn_attack, 0.0, 1.0, 0.5, "", Color32::from_rgb(185, 145, 250), 32.0, false, false)
+            changed |= hw_pro_knob(ui, "BANDW", &mut slot.dyn_attack, 0.0, 1.0, 0.5, "", Color32::from_rgb(185, 145, 250), 32.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "BANDWIDTH"))
                 .changed();
-            changed |= x32_dial(ui, "HI FREQ", &mut slot.mod_tone_hz, 3000.0, 16000.0, 10000.0, "Hz", Color32::from_rgb(80, 195, 250), 32.0, true, false)
+            changed |= hw_pro_knob(ui, "HI FREQ", &mut slot.mod_tone_hz, 3000.0, 16000.0, 10000.0, "Hz", Color32::from_rgb(80, 195, 250), 32.0, true, false)
                 .on_hover_text(fx_param_tooltip(t, "HIGH FREQ"))
                 .changed();
-            changed |= x32_dial(ui, "HI BOOST", &mut slot.dyn_output_db, 0.0, 12.0, 2.5, "dB", Color32::from_rgb(80, 220, 145), 34.0, false, false)
+            changed |= hw_pro_knob(ui, "HI BOOST", &mut slot.dyn_output_db, 0.0, 12.0, 2.5, "dB", Color32::from_rgb(80, 220, 145), 34.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "OUTPUT"))
                 .changed();
-            changed |= x32_dial(ui, "HI ATTEN", &mut slot.dyn_knee_or_bias, 0.0, 1.0, 0.1, "%", Color32::from_rgb(245, 175, 55), 34.0, false, false)
+            changed |= hw_pro_knob(ui, "HI ATTEN", &mut slot.dyn_knee_or_bias, 0.0, 1.0, 0.1, "%", Color32::from_rgb(245, 175, 55), 34.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "HI ATTEN"))
                 .changed();
         } else {
-            changed |= x32_dial(ui, "LO FREQ", &mut slot.rev_low_cut_hz, 200.0, 1000.0, 300.0, "Hz", Color32::from_rgb(200, 210, 224), 34.0, true, false)
+            changed |= hw_pro_knob(ui, "LO FREQ", &mut slot.rev_low_cut_hz, 200.0, 1000.0, 300.0, "Hz", Color32::from_rgb(200, 210, 224), 34.0, true, false)
                 .on_hover_text(fx_param_tooltip(t, "LOW CUT"))
                 .changed();
-            changed |= x32_dial(ui, "LO PEAK", &mut slot.dyn_input_db, 0.0, 10.0, 2.0, "dB", theme.accent, 34.0, false, false)
+            changed |= hw_pro_knob(ui, "LO PEAK", &mut slot.dyn_input_db, 0.0, 10.0, 2.0, "dB", theme.accent, 34.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "INPUT"))
                 .changed();
-            changed |= x32_dial(ui, "MID FREQ", &mut slot.mod_tone_hz, 200.0, 7000.0, 1000.0, "Hz", Color32::from_rgb(245, 185, 65), 34.0, true, false)
+            changed |= hw_pro_knob(ui, "MID FREQ", &mut slot.mod_tone_hz, 200.0, 7000.0, 1000.0, "Hz", Color32::from_rgb(245, 185, 65), 34.0, true, false)
                 .on_hover_text(fx_param_tooltip(t, "MID FREQ"))
                 .changed();
-            changed |= x32_dial(ui, "MID DIP", &mut slot.dyn_threshold_db, -10.0, 0.0, -2.5, "dB", Color32::from_rgb(245, 120, 110), 34.0, false, false)
+            changed |= hw_pro_knob(ui, "MID DIP", &mut slot.dyn_threshold_db, -10.0, 0.0, -2.5, "dB", Color32::from_rgb(245, 120, 110), 34.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "MID DIP"))
                 .changed();
-            changed |= x32_dial(ui, "HI FREQ", &mut slot.rev_damp_hz, 1500.0, 5000.0, 3000.0, "Hz", Color32::from_rgb(80, 195, 250), 34.0, true, false)
+            changed |= hw_pro_knob(ui, "HI FREQ", &mut slot.rev_damp_hz, 1500.0, 5000.0, 3000.0, "Hz", Color32::from_rgb(80, 195, 250), 34.0, true, false)
                 .on_hover_text(fx_param_tooltip(t, "HIGH FREQ"))
                 .changed();
-            changed |= x32_dial(ui, "HI PEAK", &mut slot.dyn_output_db, 0.0, 10.0, 2.5, "dB", Color32::from_rgb(80, 220, 145), 34.0, false, false)
+            changed |= hw_pro_knob(ui, "HI PEAK", &mut slot.dyn_output_db, 0.0, 10.0, 2.5, "dB", Color32::from_rgb(80, 220, 145), 34.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "OUTPUT"))
                 .changed();
         }
@@ -2629,57 +2719,57 @@ fn render_enhancer_faceplate(
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| match t {
         FxType::WaveDesigner => {
-            changed |= x32_dial(ui, "ATTACK", &mut slot.dyn_extra, 0.0, 1.0, 0.5, "%", theme.accent, 38.0, false, true)
+            changed |= hw_pro_knob(ui, "ATTACK", &mut slot.dyn_extra, 0.0, 1.0, 0.5, "%", theme.accent, 38.0, false, true)
                 .on_hover_text(fx_param_tooltip(t, "ATTACK"))
                 .changed();
-            changed |= x32_dial(ui, "SUSTAIN", &mut slot.dyn_knee_or_bias, 0.0, 1.0, 0.5, "%", Color32::from_rgb(80, 195, 250), 38.0, false, true)
+            changed |= hw_pro_knob(ui, "SUSTAIN", &mut slot.dyn_knee_or_bias, 0.0, 1.0, 0.5, "%", Color32::from_rgb(80, 195, 250), 38.0, false, true)
                 .on_hover_text(fx_param_tooltip(t, "SUSTAIN"))
                 .changed();
-            changed |= x32_dial(ui, "GAIN", &mut slot.dyn_output_db, -12.0, 12.0, 0.0, "dB", Color32::from_rgb(245, 185, 55), 38.0, false, true)
+            changed |= hw_pro_knob(ui, "GAIN", &mut slot.dyn_output_db, -12.0, 12.0, 0.0, "dB", Color32::from_rgb(245, 185, 55), 38.0, false, true)
                 .on_hover_text(fx_param_tooltip(t, "GAIN"))
                 .changed();
-            changed |= x32_dial(ui, "MIX", &mut slot.fx_mix, 0.0, 1.0, 1.0, "%", Color32::from_rgb(200, 215, 230), 36.0, false, false)
+            changed |= hw_pro_knob(ui, "MIX", &mut slot.fx_mix, 0.0, 1.0, 1.0, "%", Color32::from_rgb(200, 215, 230), 36.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "MIX"))
                 .changed();
         }
         FxType::StereoExciter | FxType::TubeStage => {
-            changed |= x32_dial(ui, "DRIVE", &mut slot.dyn_extra, 0.0, 1.0, 0.5, "%", theme.accent, 38.0, false, false)
+            changed |= hw_pro_knob(ui, "DRIVE", &mut slot.dyn_extra, 0.0, 1.0, 0.5, "%", theme.accent, 38.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "DRIVE"))
                 .changed();
-            changed |= x32_dial(ui, "TONE", &mut slot.mod_tone_hz, 1200.0, 12000.0, 4500.0, "Hz", Color32::from_rgb(80, 195, 250), 38.0, true, false)
+            changed |= hw_pro_knob(ui, "TONE", &mut slot.mod_tone_hz, 1200.0, 12000.0, 4500.0, "Hz", Color32::from_rgb(80, 195, 250), 38.0, true, false)
                 .on_hover_text(fx_param_tooltip(t, "TONE"))
                 .changed();
             if t == FxType::TubeStage {
-                changed |= x32_dial(ui, "BIAS", &mut slot.dyn_knee_or_bias, 0.0, 1.0, 0.5, "", Color32::from_rgb(245, 185, 55), 36.0, false, true)
+                changed |= hw_pro_knob(ui, "BIAS", &mut slot.dyn_knee_or_bias, 0.0, 1.0, 0.5, "", Color32::from_rgb(245, 185, 55), 36.0, false, true)
                     .on_hover_text(fx_param_tooltip(t, "BIAS"))
                     .changed();
-                changed |= x32_dial(ui, "OUTPUT", &mut slot.dyn_output_db, -12.0, 12.0, 0.0, "dB", Color32::from_rgb(80, 220, 145), 36.0, false, true)
+                changed |= hw_pro_knob(ui, "OUTPUT", &mut slot.dyn_output_db, -12.0, 12.0, 0.0, "dB", Color32::from_rgb(80, 220, 145), 36.0, false, true)
                     .on_hover_text(fx_param_tooltip(t, "OUTPUT"))
                     .changed();
             }
-            changed |= x32_dial(ui, "MIX", &mut slot.fx_mix, 0.0, 1.0, 0.8, "%", Color32::from_rgb(200, 215, 230), 36.0, false, false)
+            changed |= hw_pro_knob(ui, "MIX", &mut slot.fx_mix, 0.0, 1.0, 0.8, "%", Color32::from_rgb(200, 215, 230), 36.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "MIX"))
                 .changed();
         }
         FxType::SubOctaver => {
-            changed |= x32_dial(ui, "-1 OCT", &mut slot.dyn_extra, 0.0, 1.0, 0.5, "%", theme.accent, 38.0, false, false)
+            changed |= hw_pro_knob(ui, "-1 OCT", &mut slot.dyn_extra, 0.0, 1.0, 0.5, "%", theme.accent, 38.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "-1 OCT"))
                 .changed();
-            changed |= x32_dial(ui, "-2 OCT", &mut slot.dyn_knee_or_bias, 0.0, 1.0, 0.25, "%", Color32::from_rgb(245, 175, 55), 38.0, false, false)
+            changed |= hw_pro_knob(ui, "-2 OCT", &mut slot.dyn_knee_or_bias, 0.0, 1.0, 0.25, "%", Color32::from_rgb(245, 175, 55), 38.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "-2 OCT"))
                 .changed();
-            changed |= x32_dial(ui, "DIRECT", &mut slot.fx_mix, 0.0, 1.0, 1.0, "%", Color32::from_rgb(80, 195, 250), 38.0, false, false)
+            changed |= hw_pro_knob(ui, "DIRECT", &mut slot.fx_mix, 0.0, 1.0, 1.0, "%", Color32::from_rgb(80, 195, 250), 38.0, false, false)
                 .on_hover_text(fx_param_tooltip(t, "DIRECT"))
                 .changed();
         }
         FxType::StereoImager => {
-            changed |= x32_dial(ui, "WIDTH", &mut slot.dyn_extra, 0.0, 1.0, 0.65, "%", theme.accent, 40.0, false, true)
+            changed |= hw_pro_knob(ui, "WIDTH", &mut slot.dyn_extra, 0.0, 1.0, 0.65, "%", theme.accent, 40.0, false, true)
                 .on_hover_text(fx_param_tooltip(t, "WIDTH"))
                 .changed();
-            changed |= x32_dial(ui, "BALANCE", &mut slot.dyn_knee_or_bias, 0.0, 1.0, 0.5, "", Color32::from_rgb(245, 185, 55), 38.0, false, true)
+            changed |= hw_pro_knob(ui, "BALANCE", &mut slot.dyn_knee_or_bias, 0.0, 1.0, 0.5, "", Color32::from_rgb(245, 185, 55), 38.0, false, true)
                 .on_hover_text(fx_param_tooltip(t, "BALANCE"))
                 .changed();
-            changed |= x32_dial(ui, "OUTPUT", &mut slot.dyn_output_db, -12.0, 12.0, 0.0, "dB", Color32::from_rgb(80, 220, 145), 38.0, false, true)
+            changed |= hw_pro_knob(ui, "OUTPUT", &mut slot.dyn_output_db, -12.0, 12.0, 0.0, "dB", Color32::from_rgb(80, 220, 145), 38.0, false, true)
                 .on_hover_text(fx_param_tooltip(t, "OUTPUT"))
                 .changed();
         }
@@ -2689,227 +2779,859 @@ fn render_enhancer_faceplate(
     changed
 }
 
-/// Labels for the 6 hardware TFT encoders when `TftMainPage::Effects` is active (zero duplication with faceplate knobs).
+/// Labels for the 6 hardware TFT encoders when `TftMainPage::Effects` is active.
+/// In Rack Home view they navigate slots/types/presets; in FX Detail view they mirror the real X32
+/// Layer 1 / Layer 2 parameter controls of the active effect.
 pub fn fx_encoder_labels(
     console: &ConsoleState,
     active_slot: usize,
     fx_preset_idx: &[usize; 8],
     fx_home_view: bool,
+    fx_enc_layer: u8,
 ) -> [String; 6] {
-    let slot = &console.fx_rack.slots[active_slot];
-    let presets = presets_for_fx(slot.fx_type);
-    let p_idx = fx_preset_idx[active_slot].min(presets.len().saturating_sub(1));
-    let route_lbl = if active_slot >= 4 {
-        "INS ONLY".to_string()
-    } else if slot.insert_mode {
-        "INSERT".to_string()
-    } else if let FxSource::MixBus(b) = slot.source_left {
-        format!("Bus {}", b + 1)
-    } else {
-        "SEND".to_string()
-    };
-    let mode_btn = if active_slot >= 4 {
-        "INS".to_string()
-    } else if slot.insert_mode {
-        "INSERT".to_string()
-    } else {
-        "SEND".to_string()
-    };
+    let slot_idx = active_slot.min(7);
+    let slot = &console.fx_rack.slots[slot_idx];
+    if fx_home_view {
+        let presets = presets_for_fx(slot.fx_type);
+        let p_idx = fx_preset_idx[slot_idx].min(presets.len().saturating_sub(1));
+        let route_lbl = if slot_idx >= 4 || slot.insert_mode {
+            "Insert".to_string()
+        } else if let FxSource::MixBus(b) = slot.source_left {
+            format!("Bus {}", b + 1)
+        } else {
+            "Send".to_string()
+        };
+        let mode_btn = if slot_idx >= 4 {
+            "—".to_string()
+        } else if slot.insert_mode {
+            "Insert".to_string()
+        } else {
+            "Send/Rtn".to_string()
+        };
+        return [
+            format!("Slot FX{}", slot_idx + 1),
+            slot.fx_type.short_label().to_string(),
+            presets[p_idx].name.chars().take(10).collect(),
+            route_lbl,
+            mode_btn,
+            "Öffnen".to_string(),
+        ];
+    }
 
-    [
-        format!("FX{}", active_slot + 1),
-        slot.fx_type.short_label().to_string(),
-        presets[p_idx].name.chars().take(9).collect(),
-        route_lbl,
-        mode_btn,
-        if fx_home_view { "DETAIL" } else { "RACK" }.to_string(),
-    ]
+    let l2 = fx_enc_layer != 0;
+    match slot.fx_type {
+        FxType::LeisureComp => {
+            let gain = ((slot.dyn_input_db + 12.0_f32) / 36.0_f32 * 100.0_f32).clamp(0.0_f32, 100.0_f32);
+            let peak = (-slot.dyn_threshold_db / 36.0_f32 * 100.0_f32).clamp(0.0_f32, 100.0_f32);
+            [
+                if slot.fx_active { "Active ON" } else { "Bypass" }.to_string(),
+                format!("Gain {:.0}", gain),
+                format!("Peak {:.0}", peak),
+                if slot.dyn_knee_or_bias >= 0.5_f32 { "LIMIT" } else { "COMP" }.to_string(),
+                format!("Out {:+.1}dB", slot.dyn_output_db),
+                "FX Home".to_string(),
+            ]
+        }
+        FxType::SoundMaxer => {
+            if !l2 {
+                [
+                    format!("A Lo {:.1}", slot.maxer_lo_a),
+                    format!("A Prc {:.1}", slot.maxer_proc_a),
+                    format!("A {:+.1}dB", slot.maxer_gain_a),
+                    format!("B Lo {:.1}", slot.maxer_lo_b),
+                    format!("B Prc {:.1}", slot.maxer_proc_b),
+                    "Layer 1/2".to_string(),
+                ]
+            } else {
+                [
+                    if slot.fx_active { "Ch A IN" } else { "Ch A OFF" }.to_string(),
+                    if slot.fx_active_b { "Ch B IN" } else { "Ch B OFF" }.to_string(),
+                    format!("B {:+.1}dB", slot.maxer_gain_b),
+                    "—".to_string(),
+                    "Layer 2/2".to_string(),
+                    "FX Home".to_string(),
+                ]
+            }
+        }
+        FxType::StereoEnhancer => {
+            if !l2 {
+                [
+                    format!("Out {:+.1}", slot.enh_out_gain_db),
+                    format!("Sprd {:.0}%", slot.enh_spread),
+                    format!("Bass {:.0}%", slot.enh_bass_gain),
+                    format!("BFrq {:.0}", slot.enh_bass_freq),
+                    format!("Mid {:.0}%", slot.enh_mid_gain),
+                    "Layer 1/2".to_string(),
+                ]
+            } else {
+                [
+                    format!("MidQ {:.0}", slot.enh_mid_q),
+                    format!("Hi {:.0}%", slot.enh_hi_gain),
+                    format!("HFrq {:.0}", slot.enh_hi_freq),
+                    if slot.enh_solo { "Solo ON" } else { "Solo OFF" }.to_string(),
+                    "Layer 2/2".to_string(),
+                    "FX Home".to_string(),
+                ]
+            }
+        }
+        FxType::XtecEq5 => {
+            if !l2 {
+                [
+                    format!("LoB {:.1}", slot.dyn_input_db),
+                    format!("LoF {:.0}", slot.rev_low_cut_hz),
+                    format!("MidC {:.1}", -slot.dyn_threshold_db),
+                    format!("MidF {:.0}", slot.mod_tone_hz),
+                    format!("HiB {:.1}", slot.dyn_output_db),
+                    "Layer 1/2".to_string(),
+                ]
+            } else {
+                [
+                    format!("HiF {:.1}k", slot.rev_damp_hz / 1000.0_f32),
+                    format!("Gain {:+.1}", slot.xtec_gain_db),
+                    if slot.fx_active { "Active" } else { "Bypass" }.to_string(),
+                    if slot.xtec_transformer { "Trf ON" } else { "Trf OFF" }.to_string(),
+                    "Layer 2/2".to_string(),
+                    "FX Home".to_string(),
+                ]
+            }
+        }
+        FxType::FairComp => {
+            if !l2 {
+                let thr = (-slot.dyn_threshold_db / 3.6_f32).clamp(0.0_f32, 10.0_f32);
+                let tc = ((slot.dyn_release * 5.0_f32).round() as usize + 1).clamp(1, 6);
+                [
+                    format!("In {:+.1}dB", slot.dyn_input_db),
+                    format!("Thr {:.1}", thr),
+                    format!("Time {tc}"),
+                    format!("Bias {:.0}%", slot.fair_bias_pct),
+                    format!("Bal {:.0}%", slot.fair_balance_pct),
+                    "Layer 1/2".to_string(),
+                ]
+            } else {
+                [
+                    format!("Out {:+.1}", slot.dyn_output_db),
+                    if slot.fx_active { "ON" } else { "Bypass" }.to_string(),
+                    if slot.fair_ms_mode { "M/S" } else { "Stereo" }.to_string(),
+                    "—".to_string(),
+                    "Layer 2/2".to_string(),
+                    "FX Home".to_string(),
+                ]
+            }
+        }
+        FxType::GuitarAmp => {
+            if !l2 {
+                [
+                    format!("Pre {:.1}", slot.amp_preamp),
+                    format!("Buzz {:.1}", slot.amp_buzz),
+                    format!("Pnch {:.1}", slot.amp_punch),
+                    format!("Crch {:.1}", slot.amp_crunch),
+                    format!("Drv {:.1}", slot.amp_drive),
+                    "Layer 1/2".to_string(),
+                ]
+            } else {
+                [
+                    format!("Lvl {:.1}", slot.amp_level),
+                    format!("Low {:.1}", slot.amp_low),
+                    format!("High {:.1}", slot.amp_high),
+                    if slot.amp_cabinet { "Cab ON" } else { "Cab OFF" }.to_string(),
+                    "Layer 2/2".to_string(),
+                    "FX Home".to_string(),
+                ]
+            }
+        }
+        FxType::UltimoComp => [
+            if slot.fx_active { "ON" } else { "Bypass" }.to_string(),
+            format!("In {:+.1}dB", slot.dyn_input_db),
+            format!("Out {:+.1}", slot.dyn_output_db),
+            format!("Att {:.1}", 1.0_f32 + slot.dyn_attack * 6.0_f32),
+            format!("Rel {:.1}", 1.0_f32 + slot.dyn_release * 6.0_f32),
+            "FX Home".to_string(),
+        ],
+        FxType::HallReverb
+        | FxType::VintageReverb
+        | FxType::PlateReverb
+        | FxType::VintageRoom
+        | FxType::Ambience
+        | FxType::GatedReverb => [
+            format!("Pre {:.0}ms", slot.rev_pre_delay_ms),
+            format!("Dec {:.1}s", slot.rev_decay_s),
+            format!("Size {:.2}", slot.rev_size),
+            format!("Mod {:.0}%", slot.rev_mod_depth * 100.0_f32),
+            format!("Dmp {:.1}k", slot.rev_damp_hz / 1000.0_f32),
+            "FX Home".to_string(),
+        ],
+        FxType::StereoDelay
+        | FxType::ThreeTapDelay
+        | FxType::ModulationDelay
+        | FxType::DelayChamber => [
+            format!("L {:.0}ms", slot.dly_time_l_ms),
+            format!("R {:.0}ms", slot.dly_time_r_ms),
+            format!("FB {:.0}%", slot.dly_feedback * 100.0_f32),
+            format!("XFB {:.0}%", slot.dly_cross_fb * 100.0_f32),
+            format!("HiC {:.1}k", slot.dly_hi_cut_hz / 1000.0_f32),
+            "FX Home".to_string(),
+        ],
+        _ => [
+            format!("FX{}", slot_idx + 1),
+            slot.fx_type.short_label().to_string(),
+            if slot.fx_active { "Active ON" } else { "Bypass" }.to_string(),
+            format!("Mix {:.0}%", slot.fx_mix * 100.0_f32),
+            format!("Out {:+.1}", slot.dyn_output_db),
+            "FX Home".to_string(),
+        ],
+    }
 }
 
 /// Interactive 6 hardware encoders below the TFT when `TftMainPage::Effects` is active:
-/// dedicated to Rack/Slot/Type/Preset/Routing/View (zero duplication with the faceplate knobs above).
+/// - In Rack Home view: Slot / Type / Preset / Bus / Send-Insert / Open Detail.
+/// - In FX Detail view: Real X32 parameter Layer 1 / Layer 2 encoders matching the active effect!
+#[allow(clippy::too_many_arguments)]
 pub fn render_fx_bottom_encoders(
     ui: &mut Ui,
     console: &mut ConsoleState,
     active_slot: &mut usize,
     fx_home_view: &mut bool,
     browser_open: &mut bool,
+    fx_enc_layer: &mut u8,
     fx_preset_idx: &mut [usize; 8],
     col_rect: impl Fn(usize) -> Rect,
     knob_size: f32,
     btn_sz: Vec2,
 ) -> bool {
     let mut changed = false;
-
-    // Col 0: FX Slot 1..8
-    const SLOT_LABELS: [&str; 8] = ["FX1", "FX2", "FX3", "FX4", "FX5", "FX6", "FX7", "FX8"];
-    ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
-        ui.vertical_centered(|ui| {
-            if discrete_knob(
-                ui,
-                "fx_slot_enc",
-                "Slot",
-                active_slot,
-                &SLOT_LABELS,
-                Color32::from_rgb(80, 185, 250),
-                knob_size,
-            )
-            .on_hover_text("Wechselt direkt zwischen den 8 FX-Rack-Slots (FX1–FX8)")
-            .changed()
-            {
-                *browser_open = false;
-            }
-        });
-    });
-
     let slot_idx = (*active_slot).min(7);
-    let slot = &mut console.fx_rack.slots[slot_idx];
 
-    // Col 1: FX Algorithm Type
-    let mut type_i = FxType::ALL.iter().position(|&x| x == slot.fx_type).unwrap_or(0);
-    ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
-        ui.vertical_centered(|ui| {
-            let kn_r = discrete_knob(
-                ui,
-                "fx_typ",
-                "Type",
-                &mut type_i,
-                &FxType::SHORT_LABELS,
-                Color32::from_rgb(205, 115, 225),
-                knob_size,
-            );
-            if kn_r.changed() {
-                slot.fx_type = FxType::ALL[type_i.min(FxType::ALL.len() - 1)];
-                slot.insert_mode = if slot_idx >= 4 {
-                    true
+    if *fx_home_view {
+        const SLOT_LABELS: [&str; 8] = ["FX1", "FX2", "FX3", "FX4", "FX5", "FX6", "FX7", "FX8"];
+        ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+            ui.vertical_centered(|ui| {
+                if discrete_knob(
+                    ui, "fx_slot_enc", "Slot", active_slot, &SLOT_LABELS,
+                    Color32::from_rgb(80, 185, 250), knob_size,
+                ).changed() {
+                    *browser_open = false;
+                    *fx_enc_layer = 0;
+                }
+            });
+        });
+
+        let s_idx = (*active_slot).min(7);
+        let slot = &mut console.fx_rack.slots[s_idx];
+
+        let mut type_i = FxType::ALL.iter().position(|&x| x == slot.fx_type).unwrap_or(0);
+        ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+            ui.vertical_centered(|ui| {
+                let kn_r = discrete_knob(
+                    ui, "fx_typ", "Typ", &mut type_i, &FxType::SHORT_LABELS,
+                    Color32::from_rgb(205, 115, 225), knob_size,
+                );
+                if kn_r.changed() {
+                    slot.fx_type = FxType::ALL[type_i.min(FxType::ALL.len() - 1)];
+                    slot.insert_mode = if s_idx >= 4 { true } else { !slot.fx_type.is_send_effect() };
+                    apply_fx_default(slot);
+                    fx_preset_idx[s_idx] = 0;
+                    *fx_enc_layer = 0;
+                    changed = true;
+                }
+            });
+        });
+
+        let presets = presets_for_fx(slot.fx_type);
+        let preset_names: Vec<&str> = presets.iter().map(|p| p.name).collect();
+        let mut p_idx = fx_preset_idx[s_idx].min(presets.len().saturating_sub(1));
+        ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+            ui.vertical_centered(|ui| {
+                if discrete_knob(
+                    ui, ("fx_pre_enc", s_idx, slot.fx_type as usize), "Preset", &mut p_idx,
+                    &preset_names, Color32::from_rgb(80, 220, 145), knob_size,
+                ).changed() {
+                    (presets[p_idx].apply)(slot);
+                    fx_preset_idx[s_idx] = p_idx;
+                    changed = true;
+                }
+            });
+        });
+
+        ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+            ui.vertical_centered(|ui| {
+                if s_idx < 4 && !slot.insert_mode {
+                    let mut bus_i = match slot.source_left {
+                        FxSource::MixBus(b) if (12..16).contains(&b) => b - 12,
+                        _ => s_idx.min(3),
+                    };
+                    const BUS_LABELS: [&str; 4] = ["Bus 13", "Bus 14", "Bus 15", "Bus 16"];
+                    if discrete_knob(
+                        ui, ("fx_src_enc", s_idx), "Bus", &mut bus_i, &BUS_LABELS,
+                        Color32::from_rgb(245, 175, 45), knob_size,
+                    ).changed() {
+                        let src = FxSource::MixBus(12 + bus_i.min(3));
+                        slot.source_left = src;
+                        slot.source_right = src;
+                        changed = true;
+                    }
                 } else {
-                    !slot.fx_type.is_send_effect()
-                };
-                apply_fx_default(slot);
-                fx_preset_idx[slot_idx] = 0;
-                changed = true;
-            }
-            kn_r.on_hover_text(fx_overview_tooltip(slot.fx_type));
-        });
-    });
-
-    // Col 2: Factory / Standard Preset selector
-    let presets = presets_for_fx(slot.fx_type);
-    let preset_names: Vec<&str> = presets.iter().map(|p| p.name).collect();
-    let mut p_idx = fx_preset_idx[slot_idx].min(presets.len().saturating_sub(1));
-    ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
-        ui.vertical_centered(|ui| {
-            let pr_r = discrete_knob(
-                ui,
-                ("fx_pre_enc", slot_idx, slot.fx_type as usize),
-                "Preset",
-                &mut p_idx,
-                &preset_names,
-                Color32::from_rgb(80, 220, 145),
-                knob_size,
-            );
-            if pr_r.changed() {
-                (presets[p_idx].apply)(slot);
-                fx_preset_idx[slot_idx] = p_idx;
-                changed = true;
-            }
-            pr_r.on_hover_text(format!("{} — {}", presets[p_idx].name, presets[p_idx].hint));
-        });
-    });
-
-    // Col 3: Send Source Bus (13-16) when in Send/Return mode
-    ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
-        ui.vertical_centered(|ui| {
-            if slot_idx < 4 && !slot.insert_mode {
-                let mut bus_i = match slot.source_left {
-                    FxSource::MixBus(b) if (12..16).contains(&b) => b - 12,
-                    _ => slot_idx.min(3),
-                };
-                const BUS_LABELS: [&str; 4] = ["Bus 13", "Bus 14", "Bus 15", "Bus 16"];
-                let br = discrete_knob(
-                    ui,
-                    ("fx_src_enc", slot_idx),
-                    "Bus",
-                    &mut bus_i,
-                    &BUS_LABELS,
-                    Color32::from_rgb(245, 175, 45),
-                    knob_size,
-                );
-                if br.changed() {
-                    let src = FxSource::MixBus(12 + bus_i.min(3));
-                    slot.source_left = src;
-                    slot.source_right = src;
-                    changed = true;
+                    ui.add_space(12.0_f32);
+                    ui.label(RichText::new("Insert").monospace().size(9.0_f32).color(Color32::from_rgb(155, 172, 195)));
                 }
-                br.on_hover_text(fx_param_tooltip(slot.fx_type, "BUS_SOURCE"));
-            } else {
-                ui.add_space(12.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new("INSERT")
-                            .monospace()
-                            .size(9.0)
-                            .color(Color32::from_rgb(165, 180, 200)),
-                    )
-                    .sense(Sense::hover()),
-                )
-                .on_hover_text(fx_param_tooltip(slot.fx_type, "MODE_SEND_INSERT"));
-            }
+            });
         });
-    });
 
-    // Col 4: SEND / INSERT toggle
-    ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
-        ui.vertical_centered(|ui| {
-            ui.add_space(10.0);
-            if slot_idx < 4 {
-                let b_r = led_button(
-                    ui,
-                    if slot.insert_mode { "INSERT" } else { "SEND" },
-                    slot.insert_mode,
-                    LedColor::Amber,
-                    btn_sz,
-                    false,
-                );
-                if b_r.clicked() {
-                    slot.insert_mode = !slot.insert_mode;
-                    changed = true;
+        ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(10.0_f32);
+                if s_idx < 4 {
+                    if led_button(
+                        ui,
+                        if slot.insert_mode { "INSERT" } else { "SEND" },
+                        slot.insert_mode,
+                        LedColor::Amber,
+                        btn_sz,
+                        false,
+                    ).clicked() {
+                        slot.insert_mode = !slot.insert_mode;
+                        changed = true;
+                    }
                 }
-                b_r.on_hover_text(fx_param_tooltip(slot.fx_type, "MODE_SEND_INSERT"));
-            } else {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new("INS ONLY")
-                            .monospace()
-                            .size(9.0)
-                            .color(Color32::from_rgb(245, 180, 65)),
-                    )
-                    .sense(Sense::hover()),
-                )
-                .on_hover_text(fx_param_tooltip(slot.fx_type, "MODE_SEND_INSERT"));
-            }
+            });
         });
-    });
 
-    // Col 5: RACK / DETAIL View Toggle
-    ui.scope_builder(UiBuilder::new().max_rect(col_rect(5)), |ui| {
-        ui.vertical_centered(|ui| {
-            ui.add_space(10.0);
-            let r_r = led_button(
-                ui,
-                if *fx_home_view { "DETAIL" } else { "RACK" },
-                !*fx_home_view,
-                LedColor::Cyan,
-                btn_sz,
-                false,
-            );
-            if r_r.clicked() {
-                *fx_home_view = !*fx_home_view;
-                *browser_open = false;
-            }
-            r_r.on_hover_text("Wechselt zwischen 8-Slot 19\"-Rack-Übersicht (home) und Detail-Frontplatte");
+        ui.scope_builder(UiBuilder::new().max_rect(col_rect(5)), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(10.0_f32);
+                if led_button(ui, "ÖFFNEN", false, LedColor::Cyan, btn_sz, false).clicked() {
+                    *fx_home_view = false;
+                    *browser_open = false;
+                    *fx_enc_layer = 0;
+                }
+            });
         });
-    });
+        return changed;
+    }
+
+    // --- FX DETAIL VIEW: Real X32 Parameter Encoders (Layer 1 / Layer 2) ---
+    let slot = &mut console.fx_rack.slots[slot_idx];
+    let l2 = *fx_enc_layer != 0;
+    let c_cyan = Color32::from_rgb(80, 185, 250);
+    let c_amb = Color32::from_rgb(245, 175, 45);
+    let c_grn = Color32::from_rgb(80, 220, 145);
+
+    let layer_btn = |ui: &mut Ui, col: usize, layer: &mut u8| {
+        ui.scope_builder(UiBuilder::new().max_rect(col_rect(col)), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(10.0_f32);
+                let lbl = if *layer == 0 { "LYR 1/2" } else { "LYR 2/2" };
+                if led_button(ui, lbl, *layer != 0, LedColor::Amber, btn_sz, false).clicked() {
+                    *layer = if *layer == 0 { 1 } else { 0 };
+                }
+            });
+        });
+    };
+    let home_btn = |ui: &mut Ui, col: usize, home: &mut bool, br: &mut bool, layer: &mut u8| {
+        ui.scope_builder(UiBuilder::new().max_rect(col_rect(col)), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(10.0_f32);
+                if led_button(ui, "FX HOME", false, LedColor::Cyan, btn_sz, false).clicked() {
+                    *home = true;
+                    *br = false;
+                    *layer = 0;
+                }
+            });
+        });
+    };
+
+    match slot.fx_type {
+        FxType::LeisureComp => {
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(10.0_f32);
+                    if led_button(ui, "ACTIVE", slot.fx_active, LedColor::Amber, btn_sz, false).clicked() {
+                        slot.fx_active = !slot.fx_active;
+                        changed = true;
+                    }
+                });
+            });
+            let mut gain_v = ((slot.dyn_input_db + 12.0_f32) / 36.0_f32 * 100.0_f32).clamp(0.0_f32, 100.0_f32);
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                ui.vertical_centered(|ui| {
+                    if rotary_knob_hardware_plain(ui, "Gain", &mut gain_v, 0.0_f32, 100.0_f32, 40.0_f32, "", c_amb, knob_size).changed() {
+                        slot.dyn_input_db = (gain_v / 100.0_f32) * 36.0_f32 - 12.0_f32;
+                        changed = true;
+                    }
+                });
+            });
+            let mut peak_v = (-slot.dyn_threshold_db / 36.0_f32 * 100.0_f32).clamp(0.0_f32, 100.0_f32);
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                ui.vertical_centered(|ui| {
+                    if rotary_knob_hardware_plain(ui, "Peak", &mut peak_v, 0.0_f32, 100.0_f32, 30.0_f32, "", c_amb, knob_size).changed() {
+                        slot.dyn_threshold_db = -(peak_v / 100.0_f32) * 36.0_f32;
+                        changed = true;
+                    }
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(10.0_f32);
+                    let lim = slot.dyn_knee_or_bias >= 0.5_f32;
+                    if led_button(ui, if lim { "LIMIT" } else { "COMP" }, lim, LedColor::Red, btn_sz, false).clicked() {
+                        slot.dyn_knee_or_bias = if lim { 0.0_f32 } else { 1.0_f32 };
+                        changed = true;
+                    }
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "Out", &mut slot.dyn_output_db, -18.0_f32, 6.0_f32, 0.0_f32, "dB", c_grn, knob_size).changed();
+                });
+            });
+            home_btn(ui, 5, fx_home_view, browser_open, fx_enc_layer);
+        }
+        FxType::SoundMaxer => {
+            if !l2 {
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "A Lo", &mut slot.maxer_lo_a, 0.0_f32, 10.0_f32, 2.5_f32, "", c_amb, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "A Prc", &mut slot.maxer_proc_a, 0.0_f32, 10.0_f32, 3.5_f32, "", c_amb, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "A Gain", &mut slot.maxer_gain_a, -12.0_f32, 12.0_f32, 0.0_f32, "dB", c_grn, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "B Lo", &mut slot.maxer_lo_b, 0.0_f32, 10.0_f32, 2.5_f32, "", c_cyan, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "B Prc", &mut slot.maxer_proc_b, 0.0_f32, 10.0_f32, 3.5_f32, "", c_cyan, knob_size).changed();
+                    });
+                });
+                layer_btn(ui, 5, fx_enc_layer);
+            } else {
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(10.0_f32);
+                        if led_button(ui, "CH A IN", slot.fx_active, LedColor::Amber, btn_sz, false).clicked() {
+                            slot.fx_active = !slot.fx_active;
+                            changed = true;
+                        }
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(10.0_f32);
+                        if led_button(ui, "CH B IN", slot.fx_active_b, LedColor::Amber, btn_sz, false).clicked() {
+                            slot.fx_active_b = !slot.fx_active_b;
+                            changed = true;
+                        }
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "B Gain", &mut slot.maxer_gain_b, -12.0_f32, 12.0_f32, 0.0_f32, "dB", c_grn, knob_size).changed();
+                    });
+                });
+                layer_btn(ui, 4, fx_enc_layer);
+                home_btn(ui, 5, fx_home_view, browser_open, fx_enc_layer);
+            }
+        }
+        FxType::StereoEnhancer => {
+            if !l2 {
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Out", &mut slot.enh_out_gain_db, -12.0_f32, 12.0_f32, 0.0_f32, "dB", c_grn, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Spread", &mut slot.enh_spread, 0.0_f32, 100.0_f32, 50.0_f32, "%", c_cyan, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Bass", &mut slot.enh_bass_gain, 0.0_f32, 100.0_f32, 30.0_f32, "%", c_amb, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "BFrq", &mut slot.enh_bass_freq, 1.0_f32, 50.0_f32, 25.0_f32, "", c_amb, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Mid", &mut slot.enh_mid_gain, 0.0_f32, 100.0_f32, 20.0_f32, "%", c_cyan, knob_size).changed();
+                    });
+                });
+                layer_btn(ui, 5, fx_enc_layer);
+            } else {
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "MidQ", &mut slot.enh_mid_q, 1.0_f32, 50.0_f32, 25.0_f32, "", c_cyan, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Hi", &mut slot.enh_hi_gain, 0.0_f32, 100.0_f32, 30.0_f32, "%", c_amb, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "HFrq", &mut slot.enh_hi_freq, 1.0_f32, 50.0_f32, 25.0_f32, "", c_amb, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(10.0_f32);
+                        if led_button(ui, "SOLO", slot.enh_solo, LedColor::Amber, btn_sz, false).clicked() {
+                            slot.enh_solo = !slot.enh_solo;
+                            changed = true;
+                        }
+                    });
+                });
+                layer_btn(ui, 4, fx_enc_layer);
+                home_btn(ui, 5, fx_home_view, browser_open, fx_enc_layer);
+            }
+        }
+        FxType::XtecEq5 => {
+            if !l2 {
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "LoBst", &mut slot.dyn_input_db, 0.0_f32, 10.0_f32, 2.0_f32, "", c_amb, knob_size).changed();
+                    });
+                });
+                const LF: [f32; 5] = [200.0, 300.0, 500.0, 700.0, 1000.0];
+                const LFL: [&str; 5] = ["200", "300", "500", "700", "1k"];
+                let mut lfi = LF.iter().enumerate().min_by(|(_, a), (_, b)| ((**a - slot.rev_low_cut_hz).abs()).total_cmp(&((**b - slot.rev_low_cut_hz).abs()))).map(|(i, _)| i).unwrap_or(1);
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        if discrete_knob(ui, ("eq5_b_lf", slot_idx), "LoF", &mut lfi, &LFL, c_cyan, knob_size).changed() {
+                            slot.rev_low_cut_hz = LF[lfi];
+                            changed = true;
+                        }
+                    });
+                });
+                let mut mc = (-slot.dyn_threshold_db).clamp(0.0_f32, 10.0_f32);
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        if rotary_knob_hardware_plain(ui, "MidC", &mut mc, 0.0_f32, 10.0_f32, 2.5_f32, "", c_amb, knob_size).changed() {
+                            slot.dyn_threshold_db = -mc;
+                            changed = true;
+                        }
+                    });
+                });
+                const MF: [f32; 11] = [200.0, 300.0, 500.0, 700.0, 1000.0, 1500.0, 2000.0, 3000.0, 4000.0, 5000.0, 7000.0];
+                const MFL: [&str; 11] = ["200", "300", "500", "700", "1k", "1.5k", "2k", "3k", "4k", "5k", "7k"];
+                let mut mfi = MF.iter().enumerate().min_by(|(_, a), (_, b)| ((**a - slot.mod_tone_hz).abs()).total_cmp(&((**b - slot.mod_tone_hz).abs()))).map(|(i, _)| i).unwrap_or(4);
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        if discrete_knob(ui, ("eq5_b_mf", slot_idx), "MidF", &mut mfi, &MFL, c_cyan, knob_size).changed() {
+                            slot.mod_tone_hz = MF[mfi];
+                            changed = true;
+                        }
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "HiBst", &mut slot.dyn_output_db, 0.0_f32, 10.0_f32, 2.5_f32, "", c_grn, knob_size).changed();
+                    });
+                });
+                layer_btn(ui, 5, fx_enc_layer);
+            } else {
+                const HF: [f32; 5] = [1500.0, 2000.0, 3000.0, 4000.0, 5000.0];
+                const HFL: [&str; 5] = ["1.5k", "2k", "3k", "4k", "5k"];
+                let mut hfi = HF.iter().enumerate().min_by(|(_, a), (_, b)| ((**a - slot.rev_damp_hz).abs()).total_cmp(&((**b - slot.rev_damp_hz).abs()))).map(|(i, _)| i).unwrap_or(2);
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        if discrete_knob(ui, ("eq5_b_hf", slot_idx), "HiF", &mut hfi, &HFL, c_cyan, knob_size).changed() {
+                            slot.rev_damp_hz = HF[hfi];
+                            changed = true;
+                        }
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Gain", &mut slot.xtec_gain_db, -12.0_f32, 12.0_f32, 0.0_f32, "dB", c_grn, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(10.0_f32);
+                        if led_button(ui, "ACTIVE", slot.fx_active, LedColor::Amber, btn_sz, false).clicked() {
+                            slot.fx_active = !slot.fx_active;
+                            changed = true;
+                        }
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(10.0_f32);
+                        if led_button(ui, "TRANSF", slot.xtec_transformer, LedColor::Red, btn_sz, false).clicked() {
+                            slot.xtec_transformer = !slot.xtec_transformer;
+                            changed = true;
+                        }
+                    });
+                });
+                layer_btn(ui, 4, fx_enc_layer);
+                home_btn(ui, 5, fx_home_view, browser_open, fx_enc_layer);
+            }
+        }
+        FxType::FairComp => {
+            if !l2 {
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "In", &mut slot.dyn_input_db, -20.0_f32, 0.0_f32, 0.0_f32, "dB", c_amb, knob_size).changed();
+                    });
+                });
+                let mut thr = (-slot.dyn_threshold_db / 3.6_f32).clamp(0.0_f32, 10.0_f32);
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        if rotary_knob_hardware_plain(ui, "Thr", &mut thr, 0.0_f32, 10.0_f32, 3.0_f32, "", c_amb, knob_size).changed() {
+                            slot.dyn_threshold_db = -(thr * 3.6_f32);
+                            changed = true;
+                        }
+                    });
+                });
+                let mut tc = ((slot.dyn_release * 5.0_f32).round() as usize).min(5);
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        if discrete_knob(ui, ("fair_b_tc", slot_idx), "Time", &mut tc, &["1", "2", "3", "4", "5", "6"], c_cyan, knob_size).changed() {
+                            slot.dyn_release = tc as f32 / 5.0_f32;
+                            changed = true;
+                        }
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Bias", &mut slot.fair_bias_pct, 0.0_f32, 100.0_f32, 50.0_f32, "%", c_grn, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Bal", &mut slot.fair_balance_pct, 0.0_f32, 100.0_f32, 50.0_f32, "%", c_grn, knob_size).changed();
+                    });
+                });
+                layer_btn(ui, 5, fx_enc_layer);
+            } else {
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Out", &mut slot.dyn_output_db, -18.0_f32, 6.0_f32, 0.0_f32, "dB", c_grn, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(10.0_f32);
+                        if led_button(ui, "ON", slot.fx_active, LedColor::Amber, btn_sz, false).clicked() {
+                            slot.fx_active = !slot.fx_active;
+                            changed = true;
+                        }
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(10.0_f32);
+                        if led_button(ui, if slot.fair_ms_mode { "M/S" } else { "STEREO" }, slot.fair_ms_mode, LedColor::Cyan, btn_sz, false).clicked() {
+                            slot.fair_ms_mode = !slot.fair_ms_mode;
+                            changed = true;
+                        }
+                    });
+                });
+                layer_btn(ui, 4, fx_enc_layer);
+                home_btn(ui, 5, fx_home_view, browser_open, fx_enc_layer);
+            }
+        }
+        FxType::GuitarAmp => {
+            if !l2 {
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Pre", &mut slot.amp_preamp, 0.0_f32, 10.0_f32, 6.5_f32, "", c_amb, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Buzz", &mut slot.amp_buzz, 0.0_f32, 10.0_f32, 4.5_f32, "", c_amb, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Pnch", &mut slot.amp_punch, 0.0_f32, 10.0_f32, 5.5_f32, "", c_cyan, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Crch", &mut slot.amp_crunch, 0.0_f32, 10.0_f32, 5.5_f32, "", c_cyan, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Drive", &mut slot.amp_drive, 0.0_f32, 10.0_f32, 5.0_f32, "", c_grn, knob_size).changed();
+                    });
+                });
+                layer_btn(ui, 5, fx_enc_layer);
+            } else {
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Level", &mut slot.amp_level, 0.0_f32, 10.0_f32, 5.0_f32, "", c_grn, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "Low", &mut slot.amp_low, 0.0_f32, 10.0_f32, 5.0_f32, "", c_amb, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        changed |= rotary_knob_hardware_plain(ui, "High", &mut slot.amp_high, 0.0_f32, 10.0_f32, 5.0_f32, "", c_cyan, knob_size).changed();
+                    });
+                });
+                ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(10.0_f32);
+                        if led_button(ui, "CABINET", slot.amp_cabinet, LedColor::Green, btn_sz, false).clicked() {
+                            slot.amp_cabinet = !slot.amp_cabinet;
+                            changed = true;
+                        }
+                    });
+                });
+                layer_btn(ui, 4, fx_enc_layer);
+                home_btn(ui, 5, fx_home_view, browser_open, fx_enc_layer);
+            }
+        }
+        FxType::UltimoComp => {
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(10.0_f32);
+                    if led_button(ui, "ON", slot.fx_active, LedColor::Amber, btn_sz, false).clicked() {
+                        slot.fx_active = !slot.fx_active;
+                        changed = true;
+                    }
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "In", &mut slot.dyn_input_db, -12.0_f32, 24.0_f32, 0.0_f32, "dB", c_amb, knob_size).changed();
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "Out", &mut slot.dyn_output_db, -12.0_f32, 18.0_f32, 0.0_f32, "dB", c_grn, knob_size).changed();
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "Att", &mut slot.dyn_attack, 0.0_f32, 1.0_f32, 0.5_f32, "", c_cyan, knob_size).changed();
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "Rel", &mut slot.dyn_release, 0.0_f32, 1.0_f32, 0.5_f32, "", c_cyan, knob_size).changed();
+                });
+            });
+            home_btn(ui, 5, fx_home_view, browser_open, fx_enc_layer);
+        }
+        FxType::HallReverb
+        | FxType::VintageReverb
+        | FxType::PlateReverb
+        | FxType::VintageRoom
+        | FxType::Ambience
+        | FxType::GatedReverb => {
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "PreDly", &mut slot.rev_pre_delay_ms, 0.0_f32, 150.0_f32, 22.0_f32, "ms", c_cyan, knob_size).changed();
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "Decay", &mut slot.rev_decay_s, 0.3_f32, 6.0_f32, 1.6_f32, "s", c_cyan, knob_size).changed();
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "Size", &mut slot.rev_size, 0.3_f32, 1.3_f32, 0.7_f32, "", c_amb, knob_size).changed();
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "Mod", &mut slot.rev_mod_depth, 0.0_f32, 1.0_f32, 0.25_f32, "%", c_amb, knob_size).changed();
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "Damp", &mut slot.rev_damp_hz, 1000.0_f32, 18000.0_f32, 6500.0_f32, "Hz", c_grn, knob_size).changed();
+                });
+            });
+            home_btn(ui, 5, fx_home_view, browser_open, fx_enc_layer);
+        }
+        FxType::StereoDelay
+        | FxType::ThreeTapDelay
+        | FxType::ModulationDelay
+        | FxType::DelayChamber => {
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "TimeL", &mut slot.dly_time_l_ms, 10.0_f32, 1500.0_f32, 360.0_f32, "ms", c_grn, knob_size).changed();
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(1)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "TimeR", &mut slot.dly_time_r_ms, 10.0_f32, 1500.0_f32, 480.0_f32, "ms", c_cyan, knob_size).changed();
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "FB", &mut slot.dly_feedback, 0.0_f32, 0.88_f32, 0.32_f32, "%", c_amb, knob_size).changed();
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "XFB", &mut slot.dly_cross_fb, 0.0_f32, 0.55_f32, 0.15_f32, "%", c_amb, knob_size).changed();
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "HiCut", &mut slot.dly_hi_cut_hz, 800.0_f32, 16000.0_f32, 5500.0_f32, "Hz", c_cyan, knob_size).changed();
+                });
+            });
+            home_btn(ui, 5, fx_home_view, browser_open, fx_enc_layer);
+        }
+        _ => {
+            const SLOT_LABELS: [&str; 8] = ["FX1", "FX2", "FX3", "FX4", "FX5", "FX6", "FX7", "FX8"];
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
+                ui.vertical_centered(|ui| {
+                    if discrete_knob(ui, "fx_slot_d", "Slot", active_slot, &SLOT_LABELS, c_cyan, knob_size).changed() {
+                        *browser_open = false;
+                        *fx_enc_layer = 0;
+                    }
+                });
+            });
+            let s_idx = (*active_slot).min(7);
+            let s = &mut console.fx_rack.slots[s_idx];
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(2)), |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(10.0_f32);
+                    if led_button(ui, "ACTIVE", s.fx_active, LedColor::Amber, btn_sz, false).clicked() {
+                        s.fx_active = !s.fx_active;
+                        changed = true;
+                    }
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(3)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "Mix", &mut s.fx_mix, 0.0_f32, 1.0_f32, 1.0_f32, "%", c_cyan, knob_size).changed();
+                });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(col_rect(4)), |ui| {
+                ui.vertical_centered(|ui| {
+                    changed |= rotary_knob_hardware_plain(ui, "Out", &mut s.dyn_output_db, -12.0_f32, 12.0_f32, 0.0_f32, "dB", c_grn, knob_size).changed();
+                });
+            });
+            home_btn(ui, 5, fx_home_view, browser_open, fx_enc_layer);
+        }
+    }
 
     changed
 }

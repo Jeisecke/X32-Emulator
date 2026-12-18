@@ -165,12 +165,63 @@ impl ChannelPreset {
     }
 }
 
+/// X32 Scene Recall Safes protecting specific console sections from being overwritten on recall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RecallSafes {
+    pub routing: bool,
+    pub main_lr: bool,
+    pub fx_rack: bool,
+    pub monitor: bool,
+    pub bus_masters: bool,
+    pub dcas: bool,
+    pub mute_groups: bool,
+}
+
 /// Named console scene snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Scene {
     pub name: String,
     pub notes: String,
     pub state: Box<ConsoleState>,
+}
+
+impl Scene {
+    /// Recalls this scene into `console`, preserving any sections marked safe in `safes`.
+    pub fn recall_into(&self, console: &mut ConsoleState, safes: &RecallSafes) {
+        let prev_routing = safes.routing.then(|| console.routing.clone());
+        let prev_main = safes.main_lr.then(|| console.main_bus.clone());
+        let prev_fx = safes.fx_rack.then(|| console.fx_rack.clone());
+        let prev_mon = safes.monitor.then(|| console.monitor.clone());
+        let prev_buses = safes.bus_masters.then(|| console.mix_buses.clone());
+        let prev_dcas = safes.dcas.then(|| console.dcas.clone());
+        let prev_mgs = safes.mute_groups.then(|| console.mute_groups.clone());
+        let prev_safes = console.recall_safes;
+
+        *console = (*self.state).clone();
+        console.recall_safes = prev_safes;
+
+        if let Some(r) = prev_routing {
+            console.routing = r;
+        }
+        if let Some(m) = prev_main {
+            console.main_bus = m;
+        }
+        if let Some(f) = prev_fx {
+            console.fx_rack = f;
+        }
+        if let Some(m) = prev_mon {
+            console.monitor = m;
+        }
+        if let Some(b) = prev_buses {
+            console.mix_buses = b;
+        }
+        if let Some(d) = prev_dcas {
+            console.dcas = d;
+        }
+        if let Some(mg) = prev_mgs {
+            console.mute_groups = mg;
+        }
+    }
 }
 
 /// Complete Show file containing console scenes and physical patchbay wiring.

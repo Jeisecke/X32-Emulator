@@ -454,7 +454,7 @@ mod tests {
             m_buffers: [AudioBuffer; 2],
         }
 
-        for &frames in &[64usize, 470, 512, 137] {
+        for &frames in &[64usize, 470, 512, 137, 512] {
             let mut left = vec![0.0_f32; frames];
             let mut right = vec![0.0_f32; frames];
             let mut abl = StereoBufferList {
@@ -488,7 +488,7 @@ mod tests {
             assert!(right.iter().all(|s| s.is_finite()));
         }
 
-        // Total rendered = 1183 frames (>= 8 * 128 = 1024), so at least one MeterSnapshot must exist
+        // Total rendered = 1695 frames (>= 12 * 128 = 1536), so at least one MeterSnapshot must exist
         assert!(
             meter_rx.try_recv().is_ok(),
             "Expected DspEngine to emit a MeterSnapshot across callbacks"

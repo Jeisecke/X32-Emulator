@@ -1,8 +1,49 @@
-use egui::{Color32, RichText, Stroke, Ui, Vec2};
+use egui::{Color32, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
 use x32_audio::{load_audio_file, load_multitrack_folder, MultitrackTransport};
 use x32_core::{ConsoleState, MeterSnapshot, PatchbayState};
 
-use crate::widgets::{led_button, level_meter_vertical, LedColor};
+use crate::widgets::{led_button, LedColor};
+
+fn draw_horizontal_stem_meter(ui: &mut Ui, db: f32, width: f32, height: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let p = ui.painter();
+    p.rect_filled(rect, 2.0_f32, Color32::from_rgb(12, 15, 20));
+    p.rect_stroke(
+        rect,
+        2.0_f32,
+        Stroke::new(0.8_f32, Color32::from_rgb(38, 44, 56)),
+        StrokeKind::Inside,
+    );
+
+    const SEGS: usize = 16;
+    let inner = rect.shrink2(Vec2::new(2.0_f32, 2.0_f32));
+    let gap = 1.2_f32;
+    let seg_w = ((inner.width() - gap * (SEGS as f32 - 1.0_f32)) / SEGS as f32).max(1.5_f32);
+    let norm = ((db + 60.0_f32) / 60.0_f32).clamp(0.0_f32, 1.0_f32);
+    let lit = (norm * SEGS as f32).round() as usize;
+
+    for i in 0..SEGS {
+        let x0 = inner.left() + i as f32 * (seg_w + gap);
+        let seg_r = Rect::from_min_max(
+            Pos2::new(x0, inner.top()),
+            Pos2::new((x0 + seg_w).min(inner.right()), inner.bottom()),
+        );
+        let active = i < lit;
+        let col = if i >= 14 {
+            if active { Color32::from_rgb(245, 65, 65) } else { Color32::from_rgb(46, 20, 22) }
+        } else if i >= 11 {
+            if active { Color32::from_rgb(245, 190, 45) } else { Color32::from_rgb(46, 38, 18) }
+        } else if active {
+            Color32::from_rgb(55, 225, 105)
+        } else {
+            Color32::from_rgb(18, 38, 26)
+        };
+        p.rect_filled(seg_r, 1.0_f32, col);
+    }
+}
 
 pub struct TransportUiState {
     pub split_stereo: bool,
@@ -54,8 +95,10 @@ pub fn render_transport_view(
                                 changed = true;
                             }
                             Ok(_) => {
-                                ui_state.status_msg =
-                                    Some("Keine WAV/MP3/FLAC-Dateien im Ordner gefunden.".to_string());
+                                ui_state.status_msg = Some(
+                                    "Keine WAV/AIFF/MP3/FLAC-Dateien im Ordner gefunden."
+                                        .to_string(),
+                                );
                             }
                             Err(e) => {
                                 ui_state.status_msg = Some(format!("Fehler beim Laden: {e}"));
@@ -66,7 +109,7 @@ pub fn render_transport_view(
 
                 if ui.button("Einzelne Audiodateien hinzufügen...").clicked() {
                     if let Some(files) = rfd::FileDialog::new()
-                        .add_filter("Audio", &["wav", "mp3", "flac", "WAV", "MP3", "FLAC"])
+                        .add_filter("Audio", &["wav", "aiff", "aif", "mp3", "flac", "WAV", "AIFF", "AIF", "MP3", "FLAC"])
                         .pick_files()
                     {
                         let mut next_slot = transport
@@ -213,11 +256,11 @@ pub fn render_transport_view(
                                 ui.label("-");
                             }
                         }
-                        level_meter_vertical(ui, meters.stage_stem_db[slot], 10.0, 18.0);
+                        draw_horizontal_stem_meter(ui, meters.stage_stem_db[slot], 88.0_f32, 12.0_f32);
                         ui.horizontal(|ui| {
                             if ui.button("Datei...").clicked() {
                                 if let Some(path) = rfd::FileDialog::new()
-                                    .add_filter("Audio", &["wav", "mp3", "flac"])
+                                    .add_filter("Audio", &["wav", "aiff", "aif", "mp3", "flac"])
                                     .pick_file()
                                 {
                                     if let Ok(mut stems) = load_audio_file(&path, false) {

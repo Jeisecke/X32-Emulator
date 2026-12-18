@@ -26,14 +26,14 @@ pub fn fx_guide(fx_type: FxType) -> FxGuide {
             search_tags: "hall reverb raum gesang vocal chor ballade streicher konzertsaal 480l",
         },
         FxType::VintageReverb => FxGuide {
-            title: "Vintage Reverb",
-            heritage: "Emulation des legendären EMT 250 Electronic Reverberator (1976)",
+            title: "Vintage Reverb / Hallgerät (EMT 250)",
+            heritage: "Emulation des legendären EMT 250 Electronic Reverberator (1976, Layer 1 & 2)",
             routing_hint: "Send / Return (FX 1-4)",
-            what_it_does: "Der erste bekannte Digitalhall der Welt: extrem musikalisch, transparent und warm mit leichtem Retro-Glanz, der sich nie mit dem Direktsignal beißt.",
+            what_it_does: "Bietet 4 charakteristische Hebel mit roten Layer-1-LEDs (Decay 0.4–4.5 s in 16 Stufen, Lo Multi, Hi Multi, Modulate 0–100 %) und grünen Layer-2-LEDs (Predelay 0–120 ms, Lo Cut 10–500 Hz, Hi Cut 10–20 kHz, Level -12..+12 dB) sowie VINTAGE-Rauschcharakter und Front/Rear-Ausgänge.",
             when_to_use: "Universeller Haupt-Hall für Live-Vocals, Snare, Akustikgitarre und Saxophon — der X32-Allrounder für fast jedes Konzert.",
-            quick_start: "Pre-Delay 20 ms | Decay 1.5–1.9 s | Size 0.70 | Mod 30% | Hi Damp 6.0 kHz | Low Cut 130 Hz",
-            pro_tip: "Wenn ein Mix voll klingt und Hall schnell alles zukleistert, wähle Vintage Reverb mit kurzer Hi-Damp-Einstellung (~5 kHz) — sitzt sofort perfekt im Hintergrund.",
-            search_tags: "vintage reverb emt 250 gesang vocal snare gitarre allrounder live hall",
+            quick_start: "Predelay 20–40 ms | Decay 1.5–2.2 s | Lo x1.0 | Hi x0.5 | Mod 25% | Lo Cut 50 Hz | Hi Cut 13 kHz",
+            pro_tip: "Klicke auf Front/Rear für unterschiedliche quadraphonische Raumfarben und schalte VINTAGE aus, wenn es extrem rauscharm sein soll.",
+            search_tags: "vintage reverb emt 250 hallgerät gesang vocal snare gitarre allrounder front rear",
         },
         FxType::PlateReverb => FxGuide {
             title: "Plate Reverb",
@@ -46,14 +46,14 @@ pub fn fx_guide(fx_type: FxType) -> FxGuide {
             search_tags: "plate platte emt 140 snare vocal drums pop rock hell",
         },
         FxType::VintageRoom => FxGuide {
-            title: "Vintage Room",
-            heritage: "Inspiriert vom Quantec QRS Room Simulator",
+            title: "Vintage Room (Quantec QRS)",
+            heritage: "Inspiriert vom Quantec QRS Room Simulator (Layer 1 & 2)",
             routing_hint: "Send / Return (FX 1-4)",
-            what_it_does: "Erzeugt glaubwürdige akustische Studio- und Bühnenräume, indem Direktschall und frühe Wandreflexionen natürlich verschmelzen.",
+            what_it_does: "Erzeugt glaubwürdige akustische Studio- und Bühnenräume mit 12 einstellbaren 7-Segment-Parametern: Pre-Delay, Freeze, Decay (0.1–20 s), Room Size (2–100), Density (1–30), Lo/Hi Multiply, Lo/Hi Cut, ER Delay L/R & Level sowie Output Level.",
             when_to_use: "Schlagzeug-Kit (Overheads, Toms, Kick-Raum), trockene E-Gitarren-Amps, Bläsersatz und akustische Ensembles.",
-            quick_start: "Pre-Delay 5–12 ms | Decay 0.6–1.0 s | Size 0.50 | Mod 15% | Hi Damp 6.5 kHz | Low Cut 120 Hz",
-            pro_tip: "Schicke mehrere nahe mikrofonierten Instrumente leicht auf denselben Vintage Room — plötzlich klingen sie, als stünden sie gemeinsam in einem edlen Aufnahmeraum.",
-            search_tags: "room raum quantec drums schlagzeug gitarre bläser natur",
+            quick_start: "Rev Delay 8–20 ms | Decay 0.8–2.1 s | Size 24 | Density 20–30 | Lo x1.0 | Hi x0.5 | ER Level 40% | Level 0 dB",
+            pro_tip: "Klicke auf eines der 12 roten LED-Displays und drehe anschließend am großen silbernen Encoder-Rad in der Mitte. Mit FREEZE kannst du die aktuelle Hallfahne unendlich einfrieren!",
+            search_tags: "room raum quantec drums schlagzeug gitarre bläser natur freeze er",
         },
         FxType::Ambience => FxGuide {
             title: "Ambience",
@@ -216,24 +216,24 @@ pub fn fx_guide(fx_type: FxType) -> FxGuide {
             search_tags: "fair fairchild 670 vari-mu bus summe master glue drums",
         },
         FxType::Combinator => FxGuide {
-            title: "Combinator (5-Band Multiband)",
-            heritage: "X32 5-Band Multiband-Kompressor mit Spectral Balance (SBC)",
+            title: "Stereo Combinator (5-Band + SBC)",
+            heritage: "X32 5-Band Multiband-Kompressor mit Automatic Spectrum Balance Control (0.69/0.71 ms Insert-Delay)",
             routing_hint: "Insert auf Main LR, Vocal-Bus oder kritischem Live-Bass",
-            what_it_does: "Teilt das Spektrum in 5 Bänder (LO / L-M / MID / H-M / HI) und komprimiert jedes unabhängig — fette Bässe pumpen keine Stimmen oder Becken mehr weg.",
+            what_it_does: "Teilt das Spektrum in 5 Bänder (LOW / LO-MID / MID / HI-MID / HIGH) mit 12 oder 48 dB/Okt.-Flanke, verschiebbarem X-Over (-50..+50), 14 Ratios (1.1:1 bis LIM) und automatischem SBC-Makeup-Gain (+10 dB). Pro Band sind Threshold, Gain, Lock (OFF) und Solo (ACHTUNG: destruktiv!) einstellbar.",
             when_to_use: "Live-FOH Main LR (schützt vor wummernden Bässen/stechenden Höhen), schwieriger Slap/Finger-Bass, Broadcast.",
-            quick_start: "Thresh -14 dB | Ratio 3.0:1 | Spectral 0.50 | Makeup +2 dB | Mix 100%",
-            pro_tip: "Beobachte die 5 GR-Balken! Mit SPECTRAL leicht rechts (>0.55) zähmst du aggressive Präsenzhöhen; leicht links stützt den Bass.",
-            search_tags: "combinator multiband kompressor 5-band master main lr bass broadcast",
+            quick_start: "Mix 100% | Att 6 | Rel 250 ms | SBC AN (Speed 5) | 48 dB AN | Ratio 2.5:1 | Thresh -12 dB",
+            pro_tip: "WARNUNG: SOLO mutet auf der PA alle anderen Bänder (destruktives Solo!) — niemals live im Konzert aktivieren!",
+            search_tags: "combinator multiband kompressor 5-band sbc master main lr bass broadcast",
         },
         FxType::PrecisionLimiter => FxGuide {
             title: "Precision Limiter",
-            heritage: "Transparenter Peak- & Mastering-Ceiling-Limiter",
-            routing_hint: "Insert am Ende von Main LR / Recording- / Stream-Bus",
-            what_it_does: "Fängt harte Pegelspitzen blitzschnell ab und garantiert, dass der Ausgangspegel niemals den gewählten CEILING-Wert überschreitet.",
-            when_to_use: "Schutz vor digitalem Clipping bei Live-Livestreams, Mitschnitten oder als Sicherheits-Bremse auf In-Ear-Bussen.",
-            quick_start: "Input 0..+3 dB | Thresh -4 dB | Ceiling -0.5 dB | Mix 100%",
-            pro_tip: "Im Live-Konzert lieber einen konservativen Ceiling (-0.5 bis -1.0 dB) fahren und kaum dauerhafte GR (>3 dB) erzeugen, sonst verliert der FOH-Sound Dynamik.",
-            search_tags: "precision limiter mastering ceiling schutz clipping stream record",
+            heritage: "Behringer X32 Mastering- & Broadcast-Brickwall-Limiter (1.75 ms Insert-Delay, +0.5 dB Insert-Gain)",
+            routing_hint: "Insert auf Main LR, PA-Matrix oder Livestream-/Recording-Bus",
+            what_it_does: "Steuert die Limiting-Intensität direkt über INPUT GAIN (0..+18 dB), schützt den Ausgang mit OUTPUT GAIN (-18..0 dB) und erhöht mit SQUEEZE (bis +4.97 dB) Lautheit und Präsenz. Stereo Link, Auto Gain, Knee, Attack (0.05–1.0 ms) und Release (20–2000 ms) runden den Limiter ab.",
+            when_to_use: "Unverzichtbar auf Livestream-Outputs (YouTube, Facebook, Website), Mitschnitten und PA-Matrixen, die einen festen Maximalpegel niemals überschreiten dürfen.",
+            quick_start: "Getting Transparency: Input +5 dB | Out -0.5 dB | Squeeze 20% | Knee 4 dB | Att 0.25 ms | Rel 126 ms",
+            pro_tip: "Probiere die drei Basis-Presets im Preset-Menü: Getting Transparency, Hardwall Limiting und Maximum Loudness!",
+            search_tags: "precision limiter mastering ceiling schutz clipping stream record squeeze knee",
         },
         FxType::DeEsser => FxGuide {
             title: "Dual De-Esser",
@@ -267,13 +267,13 @@ pub fn fx_guide(fx_type: FxType) -> FxGuide {
         },
         FxType::XtecEq1 => FxGuide {
             title: "XTEC-EQ1 (Pultec EQP-1A)",
-            heritage: "Emulation des berühmtesten Passiv-Röhren-EQs der Welt (Pultec EQP-1A)",
+            heritage: "Emulation des Pultec EQP-1A Passiv-Röhren-EQs (0.71 ms Insert-Delay, +0.85 dB Insert-Gain)",
             routing_hint: "Insert auf Kick, Bass, Vocals, Akustikgitarre oder Main LR",
-            what_it_does: "Passiver Röhrenequalizer mit gleichzeitiger Bass-Anhebung (BOOST) und -Absenkung (ATTEN) sowie glänzendem Höhenband — erzeugt das legendäre, aufgeräumte „Pultec-Low-End“.",
-            when_to_use: "Berühmter Pultec-Trick auf Kick & Bass: LO BOOST +5 dB UND LO ATTEN +4 dB bei 60 Hz! Gibt massiven Druck unterhalb von 80 Hz und räumt gleichzeitig den Mulm bei ~120 Hz auf.",
-            quick_start: "Lo Freq 60 Hz | Lo Boost +5 dB | Lo Atten 35% | Hi Freq 10–12 kHz | Hi Boost +3 dB",
-            pro_tip: "Keine Angst vor gleichzeitigem Boost & Atten auf demselben Bassband — genau diese Kurvenüberlagerung macht diesen EQ seit 1951 berühmt!",
-            search_tags: "xtec eq1 pultec eqp-1a bass kick vocal röhre trick",
+            what_it_does: "Passiver Röhrenequalizer mit Gain (-12..+12 dB), diskreter Lo-Freq (20/30/60/100 Hz), Lo Boost/Att (0..10), Hi-Freq (3/4/5/8/10/12/16 kHz), Hi Bandwidth, Hi Boost/Att, Att Sel (5/10/20 kHz) sowie schaltbarem Übertrager (TRANSF).",
+            when_to_use: "Berühmter Pultec-Trick auf Kick & Bass: LO BOOST +5.0 UND LO ATT +3.5 bei 60 Hz! Gibt massiven Druck unterhalb von 80 Hz und räumt gleichzeitig den Mulm bei ~120 Hz auf.",
+            quick_start: "Gain 0 dB | Lo Freq 60 Hz | Lo Boost 4.0 | Lo Att 2.5 | Hi Freq 10 kHz | Hi Boost 2.5 | Transf AN",
+            pro_tip: "Schalte TRANSF aus, wenn du die sanfte Tiefbass-Abrollung des Übertragers glätten möchtest.",
+            search_tags: "xtec eq1 pultec eqp-1a bass kick vocal röhre trick transformer",
         },
         FxType::XtecEq5 => FxGuide {
             title: "XTEC-EQ5 (Pultec MEQ-5)",
@@ -286,14 +286,14 @@ pub fn fx_guide(fx_type: FxType) -> FxGuide {
             search_tags: "xtec eq5 pultec meq-5 mitten gitarre vocal snare wärme",
         },
         FxType::WaveDesigner => FxGuide {
-            title: "Wave Designer",
-            heritage: "Emulation des SPL Transient Designers",
-            routing_hint: "Insert auf Kick, Snare, Toms, Akustikgitarre",
-            what_it_does: "Verändert unabhängig vom Signalpegel den ersten Schlagimpuls (ATTACK) und die Ausklangdauer (SUSTAIN), ohne wie ein Kompressor zu pumpen.",
-            when_to_use: "Wenn eine Kick zu weich klingt (Attack +30%), eine Snare in halligen Hallen zu lange dröhnt (Sustain -35%) oder Toms trockener werden sollen.",
-            quick_start: "Attack +25% | Sustain -25% | Gain 0 dB | Mix 100%",
-            pro_tip: "Im Live-Konzert ist SUSTAIN negativ (-20 bis -45%) ein Geheimwaffe gegen dröhnende Standtoms — wirkt wie ein supermusikalisches Gate!",
-            search_tags: "wave designer spl transient attack sustain kick snare toms drums",
+            title: "Wave Designer (Dual A/B)",
+            heritage: "Emulation des SPL Transient Designers — Dual Mono A/B (1.42 ms Insert-Delay)",
+            routing_hint: "Insert auf Kick, Snare, Toms, E-Bass oder Akustikgitarre",
+            what_it_does: "Unabhängige Transienten-Bearbeitung für Kanal A & B: Attack (-100..+100 %), Sustain (-100..+100 %) und Gain (-24..+24 dB) in komplett getrennten Schaltkreisen.",
+            when_to_use: "Kick mehr Punch (Attack +), zu lange Hallfahne/Dröhnen bändigen (Sustain -), E-Bass-Anschlag nach vorne holen oder ein zu direktes Signal nach hinten setzen (Attack -, Sustain +).",
+            quick_start: "Snare Snap: Attack +36% | Sustain -30% | Gain 0.0 dB",
+            pro_tip: "Attack und Sustain arbeiten unabhängig: Attack - und Sustain + schiebt ein aufdringliches Instrument musikalisch im Mix nach hinten!",
+            search_tags: "wave designer spl transient attack sustain kick snare toms bass drums",
         },
         FxType::StereoExciter => FxGuide {
             title: "Stereo Exciter",
@@ -305,25 +305,55 @@ pub fn fx_guide(fx_type: FxType) -> FxGuide {
             pro_tip: "Immer wieder kurz auf Bypass schalten: Sobald man den Effekt direkt „hört“, ist es zu viel — man soll nur merken, dass ohne ihn Frische fehlt!",
             search_tags: "exciter aphex brillanz obertöne gitarre hell dumpf",
         },
+        FxType::StereoEnhancer => FxGuide {
+            title: "Stereo Enhancer",
+            heritage: "Behringer X32 3-Band Enhancer mit Bass/Mid/Hi-Shaping, Spread & Solo-Mode",
+            routing_hint: "Insert auf Main LR, Keys/Pads, Drums-Subgruppe oder Playback (0.67 ms Insert-Delay)",
+            what_it_does: "Veredelt Bass, Mitten und Höhen musikalisch in 3 abstimmbaren Bändern und verbreitert per SPREAD das Stereofeld. Mit SOLO MODE hörst du isoliert, was der Enhancer hinzufügt.",
+            when_to_use: "Wenn ein Mix mehr Fundament, Glanz und Stereo-Weite braucht oder Keyboards/Chöre breiter im Panorama stehen sollen.",
+            quick_start: "Out Gain 0 dB | Spread 35% | Bass 25% | Mid 15% | Hi 30% | Solo zum Abhören kurz drücken",
+            pro_tip: "Aktiviere kurz SOLO MODE, um Frequenz und Q-Wert exakt einzustellen — danach Solo wieder aus und Gain dezent dosieren!",
+            search_tags: "stereo enhancer spread bass mid hi solo mode breite glanz",
+        },
+        FxType::GuitarAmp => FxGuide {
+            title: "Guitar Amp (Tube Amp + Cabinet)",
+            heritage: "Behringer X32 Röhrenverstärker- & 4x12-Cabinet-Simulation (Tech21 SansAmp Stil)",
+            routing_hint: "Insert direkt auf eine per DI-Box angeschlossene E-Gitarre (Silent Stage!)",
+            what_it_does: "Emuliert Vorstufe (PREAMP), frequenzselektive Röhren-Zerre (BUZZ / PUNCH / CRUNCH), Endstufen-Sättigung (DRIVE), 2-Band-EQ (LOW / HIGH) sowie eine mikrofonierte Gitarrenbox (CABINET).",
+            when_to_use: "Perfekt für Silent-Stage, kleine Räume oder Kirche/Jugendraum, wenn kein echter lauter Gitarrenamp auf der Bühne stehen kann.",
+            quick_start: "Wähle oben im Preset-Menü Marshall JMP-1, Fender Twin, Vox AC30 oder Mesa Rectifier! CABINET für DI-Gitarre AN lassen.",
+            pro_tip: "PUNCH nach links = gescoopter Fender-Sound; PUNCH nach rechts = mittiger Marshall/Vox-Biss! Geht das Signal an eine echte Gitarrenbox, schalte CABINET aus.",
+            search_tags: "guitar amp gitarre marshall fender vox ac30 mesa rectifier cabinet di silent stage",
+        },
+        FxType::SoundMaxer => FxGuide {
+            title: "Sound Maxer (BBE Sonic Maximizer)",
+            heritage: "Emulation des BBE Sonic Maximizer 482i — Dual-Mono / Stereo Klang-Optimierer",
+            routing_hint: "Insert auf Main LR, Subgruppen, Akustikgitarre, Bass oder Playback",
+            what_it_does: "Richtet Bässe, Mitten und Höhen phasenkorrigiert aus und ergänzt mit LO CONTOUR satten, aufgeräumten Tiefbass sowie mit PROCESS seidige Klarheit und Präsenz — komplett getrennt für Kanal A und B.",
+            when_to_use: "Wenn ein Mix, eine Akustikgitarre oder ein Zuspieler wie hinter einem Vorhang klingt und sofort offener, druckvoller und transparenter wirken soll.",
+            quick_start: "IN Aktiv (Gelbe LED an) | Lo Contour 1.5–3.5 | Process 2.5–4.5 | Gain 0.0 dB",
+            pro_tip: "Auf Live-Vocals und Main LR reichen oft schon Werte zwischen 1.5 und 3.5! Vergleiche regelmäßig per IN-Taster mit dem unbearbeiteten Signal.",
+            search_tags: "sound maxer bbe sonic maximizer lo contour process klarheit bass präsenz enhancer",
+        },
         FxType::TubeStage => FxGuide {
-            title: "Tube / Tape Stage",
-            heritage: "Analoge Trioden-Röhren- & Bandsättigungsstufe",
-            routing_hint: "Insert auf E-Bass, Kick, Vocals oder Subgruppen",
-            what_it_does: "Fügt angenehme weiche Übersteuerung (tanh-Kurve + asymmetrischer Bias) hinzu und rundet scharfe digitale Transienten warm ab.",
-            when_to_use: "Direct-In (DI) E-Bass ohne echten Verstärker, kalte Digital-Synths, Drums oder Rock-Stimmen.",
-            quick_start: "Drive 30–50% | Tone 4.5 kHz | Bias 0..+20% | Output 0 dB | Mix 75%",
-            pro_tip: "Ein direkter E-Bass (DI) setzt sich über kleine PA-Boxen plötzlich mühelos durch, wenn Tube Stage ihm sanfte Obertöne um 1–3 kHz mitgibt.",
-            search_tags: "tube tape stage röhre sättigung overdrive bass kick wärme analog",
+            title: "Dual Tube Stage / Overdrive",
+            heritage: "Emulation eines Röhren-Mikrofonvorverstärkers (Dual Mono / Stereo, 0.67 ms Insert-Delay)",
+            routing_hint: "Insert auf E-Bass, Kick, Vocals, Gitarre oder Subgruppen",
+            what_it_does: "Fügt steuerbare geradzahlige (EVEN) und ungeradzahlige (ODD) Röhren-Obertöne hinzu. Layer 1 bietet Drive, Even, Odd, Gain, Lo Cut (20–200 Hz) & Hi Cut (4–20 kHz); Layer 2 ergänzt Bass/Treble Shelf-EQs.",
+            when_to_use: "DI-Bass ohne Verstärker, kühle digitale Synths, Schlagzeug-Punch oder warme, kernige Rock-Vocals.",
+            quick_start: "Drive 35% | Even 30% | Odd 25% | Gain 0 dB | Lo Cut 20 Hz | Hi Cut 20 kHz",
+            pro_tip: "Mehr EVEN erzeugt cremige Trioden-Wärme, mehr ODD liefert bissigen Overdrive-Durchsetzungsdruck.",
+            search_tags: "tube tape stage overdrive röhre sättigung even odd bass kick wärme analog",
         },
         FxType::SubOctaver => FxGuide {
-            title: "Sub Octaver",
-            heritage: "Subharmonischer Bass-Synthesizer (-1 & -2 Oktave)",
+            title: "Sub Octaver (Dual Channel A/B)",
+            heritage: "Behringer X32 Dual-Subharmonischer Bass-Synthesizer (-1 & -2 Oktave)",
             routing_hint: "Insert auf Kick Drum, E-Bass, Cajon oder Beatbox",
-            what_it_does: "Analysiert die Grundschwingung des Signals und synthetisiert künstlich saubere Sub-Töne exakt eine (-1 OCT) und zwei (-2 OCT) Oktaven darunter.",
-            when_to_use: "Dünne Bassdrum in kleinen Clubs oder auf großen Open-Air-Subwoofern für fühlbaren Bauch-Druck.",
-            quick_start: "-1 OCT 25% | -2 OCT 0–10% | Direct 100%",
-            pro_tip: "-2 OCT nur extrem vorsichtig benutzen und Kanal vorher mit Highpass bei 30 Hz schützen, sonst klaut Sub-Infraschall deinen Endstufen alle Reserven!",
-            search_tags: "sub octaver bass kick cajon subwoofer druck tiefbass",
+            what_it_does: "Zwei unabhängige Kanäle (A & B) mit Active-Taster, DIRECT (0–100% trockener Anteil über der Trennfrequenz), RANGE-Schalter (LO / MID / HI), OCT1 (-1 Oktave) und OCT2 (-2 Oktaven).",
+            when_to_use: "Dünne Bassdrum, E-Bass oder Cajon mit fühlbarem Subwoofer-Fundament anreichern.",
+            quick_start: "Active AN | Direct 100% | Range LO | OCT1 30% | OCT2 0–10%",
+            pro_tip: "Stelle RANGE auf LO für Kick/Subbass, MID für E-Bass oder HI für perkussive/höhere Quellen. OCT2 sparsam dosieren!",
+            search_tags: "sub octaver bass kick cajon subwoofer druck tiefbass range oct1 oct2",
         },
         FxType::StereoImager => FxGuide {
             title: "Stereo Imager",
@@ -729,7 +759,56 @@ pub fn fx_param_tooltip(fx_type: FxType, key: &str) -> &'static str {
         }
 
         // --- ENHANCER / SUB / IMAGER ---
+        "IN_A" => {
+            "KANAL A AKTIV-SCHALTER (IN)\n\
+             • Was macht er: Schaltet die Sound-Maxer-Bearbeitung für Kanal A (Links) ein oder auf Hard-Bypass.\n\
+             • Gelbe LED leuchtet = Bearbeitung aktiv."
+        }
+        "IN_B" => {
+            "KANAL B AKTIV-SCHALTER (IN)\n\
+             • Was macht er: Schaltet die Sound-Maxer-Bearbeitung für Kanal B (Rechts) ein oder auf Hard-Bypass.\n\
+             • Gelbe LED leuchtet = Bearbeitung aktiv."
+        }
+        "LO CONTOUR" => {
+            "LO CONTOUR (0.0 – 10.0)\n\
+             • Was macht er: Hebt das phasenkorrigierte Tiefbass-Fundament (~50–80 Hz) warm und definiert an.\n\
+             • Wann & wie benutzen: 1.5–3.5 für mehr Körper auf Summe/Gitarre; 4.0–6.5 für fetten Kick- & Bass-Schub."
+        }
+        "PROCESS" => {
+            "PROCESS (0.0 – 10.0)\n\
+             • Was macht er: Verleiht oberen Mitten und Höhen (>2.5 kHz) kristalline Definition, Attack und Präsenz.\n\
+             • Wann & wie benutzen: 2.0–4.5 zieht den sprichwörtlichen „Vorhang“ vor einem dumpfen Mix weg!"
+        }
+        "SOLO" => {
+            "SOLO MODE (Stereo Enhancer)\n\
+             • Was macht er: Schaltet eine übertriebene Solo-Abhöre exakt des Anteils frei, den der Enhancer zum Signal hinzufügt.\n\
+             • Praxis-Tipp: Kurz einschalten, Bass/Mid/Hi-Frequenzen sauber einstimmen, dann Solo wieder ausschalten!"
+        }
+        "SPREAD" => {
+            "STEREO SPREAD (0–100%, 2%-Schritte)\n\
+             • Was macht er: Erweitert das Stereofeld durch M/S-Basisverbreiterung.\n\
+             • Wann & wie benutzen: 25–50% für dezente Breite auf Summe; 70–100% für riesige Synth-Pads & Akustik-Doubles."
+        }
+        "BASS GAIN" => "BASS GAIN (0–100%, 2%-Schritte): Stärke des druckvollen Tiefbass-Enhancements.",
+        "BASS FREQ" => "BASS FREQ (1–50): Wählt die Einsatzfrequenz des Bass-Boosts (tiefes Sub-Fundament bis oberer Bass-Punch).",
+        "MID GAIN" => "MID GAIN (0–100%, 2%-Schritte): Stärke des Mitten-Enhancements für Präsenz und Körper.",
+        "MID Q" => "MID Q (1–50): Wählt die Bandbreite (Güte Q) des Mitten-Boosts — niedrig = breit & warm, hoch = fokussiert.",
+        "HI GAIN" => "HI GAIN (0–100%, 2%-Schritte): Stärke des Hochton-Glanzes und der Luftigkeit.",
+        "HI FREQ" => "HI FREQ (1–50): Wählt die Einsatzfrequenz des Höhen-Enhancements (Präsenz bis Air-Band).",
+        "PREAMP" => "PREAMP (0.0–10.0): Eingangsempfindlichkeit der Vorstufe vor Buzz, Punch, Crunch & Drive.",
+        "BUZZ" => "BUZZ (0.0–10.0): Tiefbass-Sättigung & Low-End-Breakup — höher für fettes, knurrendes Low-End.",
+        "PUNCH" => "PUNCH (0.0–10.0): Mitten-Breakup & Amp-Charakter — unter 5.0 = cleaner Fender-Scoop, über 5.0 = bissiger Marshall/Vox-Punch!",
+        "CRUNCH" => "CRUNCH (0.0–10.0): Hochton-Obertöne und Plektrum-Attack (Pick Attack).",
+        "LEVEL" => "LEVEL (0.0–10.0): Gesamtausgangspegel des Guitar Amps.",
+        "LOW" => "LOW (0.0–10.0, Standard 5.0): Post-Amp Bass-Klangregelung für den Feinschliff.",
+        "HIGH" => "HIGH (0.0–10.0, Standard 5.0): Post-Amp Höhen-Klangregelung für den Feinschliff.",
+        "CABINET" => "CABINET SIMULATION (AN / AUS): Emuliert eine mikrofonierte 4x12-Gitarrenbox. Bei DI-Gitarre AN lassen; wenn das Signal noch in eine echte Gitarrenbox geht, AUS schalten!",
         "DRIVE" => match fx_type {
+            FxType::GuitarAmp => {
+                "POWER AMP DRIVE (0.0–10.0)\n\
+                 • Was macht er: Steuert die Endstufen-Röhrensättigung (wie bei klassischen Amps ohne Master-Volume).\n\
+                 • Wann & wie benutzen: 0.0 für glasklaren Clean-Ton; 7.5–9.5 für volle Rock-/Blues-Endstufenkompression."
+            }
             FxType::StereoExciter => {
                 "HARMONICS DRIVE (0–100%)\n\
                  • Was macht er: Mischt künstlich generierte Brillanz-Obertöne hinzu.\n\
@@ -781,6 +860,155 @@ pub fn fx_param_tooltip(fx_type: FxType, key: &str) -> &'static str {
              • Was macht er: Mischt trockenes Original (0%) und bearbeitetes Effektsignal (100%).\n\
              • Goldene Regel: Im SEND/RETURN-Modus immer auf 100% lassen (Sonst gibt es Phasen-Kammfilter im Kanal)! Im INSERT nach Geschmack (20–80%) mischen."
         }
+        // --- Sub Octaver ---
+        "ACTIVE" => "ACTIVE (ON/OFF): Schaltet diesen Effektkanal unabhängig ein oder auf Bypass.",
+        "SUB_DIRECT" => {
+            "DIRECT / DRY (0–100%, Schritt 2%)\n\
+             • Bestimmt, wie viel vom Originalsignal oberhalb der RANGE-Trennfrequenz erhalten bleibt."
+        }
+        "SUB_RANGE" => {
+            "RANGE (LO / MID / HI)\n\
+             • Setzt die Crossover-Frequenz zwischen Dry- und Wet-Signal und bestimmt den Hörbereich für die Sub-Oktaven-Erkennung."
+        }
+        "SUB_OCT1" => {
+            "OCTAVE -1 (0–100%, Schritt 2%)\n\
+             • Pegel der erzeugten Sub-Harmonischen exakt 1 Oktave unterhalb der Grundfrequenz."
+        }
+        "SUB_OCT2" => {
+            "OCTAVE -2 (0–100%, Schritt 2%)\n\
+             • Pegel der erzeugten Sub-Harmonischen exakt 2 Oktaven unterhalb der Grundfrequenz (sparsam dosieren!)."
+        }
+        // --- Vintage Room (Quantec QRS) ---
+        "VROOM_FREEZE" => {
+            "FREEZE (ON/OFF)\n\
+             • Friert den aktuellen Reverb-Hall im Raum unendlich ein — kein neues Signal wird eingespeist."
+        }
+        "VROOM_DENSITY" => {
+            "DENSITY (1–30, Schritt 1)\n\
+             • Steuert die Reflexionsdichte im Raum: niedriger = lockerer/hörbare Echos, höher = samtig dichter Raumklang."
+        }
+        "VROOM_LO_MULT" => {
+            "LO MULTIPLY (x0.5 / x1.0 / x1.5 / x2.0)\n\
+             • Faktor für die Bass-Nachhallzeit bei 300 Hz relativ zur Haupt-Decay-Zeit."
+        }
+        "VROOM_HI_MULT" => {
+            "HI MULTIPLY (x0.25 / x0.33 / x0.5 / MAX)\n\
+             • Faktor für die Höhen-Nachhallzeit bei 6 kHz relativ zur Haupt-Decay-Zeit."
+        }
+        "VROOM_ER_LEVEL" => {
+            "ER LEVEL (0–100%, Schritt 2%)\n\
+             • Gesamtlautstärke der frühen Raumreflexionen (Early Reflections)."
+        }
+        "VROOM_ER_L" => {
+            "ER DELAY LEFT (0–200 ms, Schritt 2 ms)\n\
+             • Zeitverzögerung der frühen Reflexionen auf dem linken Kanal."
+        }
+        "VROOM_ER_R" => {
+            "ER DELAY RIGHT (0–200 ms, Schritt 2 ms)\n\
+             • Zeitverzögerung der frühen Reflexionen auf dem rechten Kanal."
+        }
+        // --- Dual Tube Stage / Overdrive ---
+        "TUBE_DRIVE" => {
+            "DRIVE (0–100%, Schritt 2%)\n\
+             • Steuert die Gesamtmenge der hinzugefügten geradzahligen und ungeradzahligen Röhren-Obertöne."
+        }
+        "TUBE_EVEN" => {
+            "EVEN HARMONICS (0–100%, Schritt 2%)\n\
+             • Anteil geradzahliger Obertöne (2., 4., ...): sorgt für warme, musikalische Röhren-Fülle."
+        }
+        "TUBE_ODD" => {
+            "ODD HARMONICS (0–100%, Schritt 2%)\n\
+             • Anteil ungeradzahliger Obertöne (3., 5., ...): sorgt für kernigen Biss und Overdrive-Präsenz."
+        }
+        "TUBE_LO_CUT" => {
+            "LO CUT HPF (20–200 Hz)\n\
+             • Hochpassfilter (-3 dB/Oktave) zum Aufräumen von Tiefbass-Mulm."
+        }
+        "TUBE_HI_CUT" => {
+            "HI CUT LPF (4–20 kHz)\n\
+             • Tiefpassfilter (-7 dB/Oktave) zum weichen Abrunden scharfer Höhen."
+        }
+        "TUBE_BASS_GAIN" => {
+            "BASS / LO GAIN (-12 bis +12 dB, Schritt 0.5 dB)\n\
+             • Low-Shelf-EQ zum Anheben oder Absenken des Bassbereichs (Frequenz über BASS FREQ)."
+        }
+        "TUBE_BASS_FREQ" => {
+            "BASS / LO FREQ (50–400 Hz)\n\
+             • Grenzfrequenz des Low-Shelf-EQs (Layer 2)."
+        }
+        "TUBE_TREBLE_GAIN" => {
+            "TREBLE / HI GAIN (-12 bis +12 dB, Schritt 0.5 dB)\n\
+             • High-Shelf-EQ zum Anheben oder Absenken der Höhen (Frequenz über TREBLE FREQ)."
+        }
+        "TUBE_TREBLE_FREQ" => {
+            "TREBLE / HI FREQ (1–10 kHz)\n\
+             • Grenzfrequenz des High-Shelf-EQs (Layer 2)."
+        }
+        // --- Precision Limiter ---
+        "LIM_STEREO_LINK" => {
+            "STEREO LINK (ON/OFF)\n\
+             • AN: Linker & rechter Kanal werden gemeinsam anhand der lauteren Seite geregelt (stabiles Stereobild).\n\
+             • AUS: Beide Kanäle arbeiten unabhängig voneinander."
+        }
+        "LIM_AUTO_GAIN" => {
+            "AUTO GAIN (ON/OFF)\n\
+             • Gleicht starke Dynamikschwankungen automatisch über einen längeren Zeitraum aus."
+        }
+        "LIM_INPUT" => {
+            "INPUT GAIN (0.0 bis +18.0 dB, Schritt 0.5 dB)\n\
+             • Hauptregler des Precision Limiters: Hebt den Pegel in den Limiter hinein (+0.5 dB Insert-Gain)."
+        }
+        "LIM_OUTPUT" => {
+            "OUTPUT GAIN (-18.0 bis 0.0 dB, Schritt 0.5 dB)\n\
+             • Begrenzt den Maximalpegel hinter dem Limiter (Standard: -0.5 dB)."
+        }
+        "LIM_SQUEEZE" => {
+            "SQUEEZE (0–100%, Schritt 2%)\n\
+             • Erhöht Lautheit und Präsenz (bis zu +4.97 dB bei 100%)."
+        }
+        "LIM_KNEE" => {
+            "KNEE (0–10 dB, Schritt 1 dB)\n\
+             • Macht den Übergang in die Begrenzung weicher (0 dB = harter Brickwall, 4–6 dB = musikalisch weich)."
+        }
+        "LIM_ATTACK" => {
+            "ATTACK (0.05–1.0 ms, logarithmisch)\n\
+             • Einschwingzeit des Limiters: kürzer fängt mehr Transienten ab, länger lässt mehr Höhen/Punch durch."
+        }
+        "LIM_RELEASE" => {
+            "RELEASE (20–2000 ms, logarithmisch)\n\
+             • Rückstellzeit nach Pegelspitzen: zu kurz pumpt hörbar, zu lang drückt den Sound flach."
+        }
+        // --- Vintage Reverb (EMT 250) ---
+        "VREV_VINTAGE" => "VINTAGE (ON/OFF): Emuliert den charakteristischen Rausch- & Klangteppich des originalen EMT 250.",
+        "VREV_FRONT_REAR" => "FRONT / REAR: Schaltet zwischen den vorderen und hinteren quadraphonischen EMT-250-Ausgängen um (subtil andere Raumfarbe).",
+        "VREV_PREDELAY" => "PRE DELAY (0–120 ms, Schritt 10 ms): Zeitabstand zwischen Direktsignal und Einsetzen des Halls.",
+        "VREV_LO_CUT" => "LO CUT (10–500 Hz): Hochpassfilter zum Aufräumen von Bass-Mulm im Hall.",
+        "VREV_HI_CUT" => "HI CUT (10–20 kHz): Tiefpassfilter für weicheres Ausklingen in den Höhen.",
+        "VREV_LEVEL" => "LEVEL (-12 bis +12 dB, Schritt 0.5 dB): Ausgangspegel des Vintage Reverb.",
+        // --- Stereo Combinator ---
+        "COMB_MIX" => "MIX (0–100%, Schritt 2%): Wet/Dry-Verhältnis (verändert das Insert-Delay nicht).",
+        "COMB_ATT" => "ATTACK (0–19, Schritt 1): 0 = langsamer (~1.5 ms), 19 = ultraschneller Anfangsangriff (<0.5 ms).",
+        "COMB_REL" => "RELEASE (20–3000 ms, logarithmisch): Rückstellzeit der 5 Bänder.",
+        "COMB_AUTO_REL" => "AUTO RELEASE (ON/OFF): Programmabhängige automatische Release-Zeit.",
+        "COMB_SBC_SPEED" => "SBC SPEED (1–10): Reaktionszeit des automatischen Spectrum Balance Controls (1 = ~2.6 s, 10 = ~0.4 s).",
+        "COMB_SBC_ON" => "SBC ON/OFF: Aktiviert automatisches Makeup-Gain pro Band (bis +10 dB) für ausgewogenen EQ.",
+        "COMB_XOVER" => "X-OVER (-50 bis +50, Schritt 2): Verschiebt alle 4 Trennfrequenzen der 5 Bänder gemeinsam.",
+        "COMB_SLOPE" => "12 dB / 48 dB: Flankensteilheit der Frequenzweiche (48 dB = steilere Trennung, 0.71 ms Delay).",
+        "COMB_RATIO" => "GLOBAL RATIO (1.1:1 bis LIM): Kompressionsverhältnis in 14 Stufen.",
+        "COMB_THRESH" => "THRESHOLD (-40 bis 0 dB): Globale Arbeitsschwelle aller 5 Bänder.",
+        "COMB_GAIN" => "GAIN (-10 bis +10 dB, Schritt 0.5 dB): Globales Makeup-Gain.",
+        "COMB_SOLO" => "DESTRUKTIVES BAND-SOLO! Mutet alle anderen Bänder auch auf der PA — niemals live nutzen!",
+        "COMB_BYP" => "BYPASS: Deaktiviert die Combinator-Bearbeitung (0.67 ms Insert-Delay).",
+        "COMB_BAND_SEL" => "BAND SEL: Wählt das aktive Band (LOW / LO-MID / MID / HI-MID / HIGH) für Band-Thr, Band-Gain und Lock.",
+        "COMB_BAND_THR" => "BAND THRESH (-10 bis +10 dB): Relativer Schwellwert-Offset für das ausgewählte Band.",
+        "COMB_BAND_LOCK" => "BAND LOCK / OFF: Deaktiviert Kompression & SBC auf diesem Band (Band-Gain bleibt aktiv!).",
+        "COMB_BAND_GAIN" => "BAND GAIN (-10 bis +10 dB): Individuelles Makeup-Gain für das ausgewählte Band (Doppelklick = Reset).",
+        // --- XTEC EQ1 ---
+        "XTEC1_ATT_SEL" => "ATT SEL (5 / 10 / 20 kHz): Wählt die Einsatzfrequenz der Höhen-Absenkung (HI ATT).",
+        // --- Wave Designer ---
+        "WD_ATTACK" => "ATTACK (-100 % bis +100 %, Schritt 2 %): Betont (+) oder glättet (-) den ersten Anschlagimpuls (unabhängig vom Pegel).",
+        "WD_SUSTAIN" => "SUSTAIN (-100 % bis +100 %, Schritt 2 %): Verlängert (+) oder kürzt (-) die Ausklangphase.",
+        "WD_GAIN" => "GAIN (-24 bis +24 dB, Schritt 0.5 dB): Ausgangspegel des jeweiligen Kanals.",
 
         _ => "Regler des aktiven X32-FX-Moduls (Ziehen / Scrollen, Shift = Fein, Doppelklick = Standardwert).",
     }

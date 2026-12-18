@@ -81,6 +81,9 @@ pub enum FxType {
     XtecEq5,
     WaveDesigner,
     StereoExciter,
+    StereoEnhancer,
+    SoundMaxer,
+    GuitarAmp,
     TubeStage,
     SubOctaver,
     StereoImager,
@@ -89,7 +92,7 @@ pub enum FxType {
 }
 
 impl FxType {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 36] = [
         Self::HallReverb,
         Self::VintageReverb,
         Self::PlateReverb,
@@ -119,13 +122,16 @@ impl FxType {
         Self::XtecEq5,
         Self::WaveDesigner,
         Self::StereoExciter,
+        Self::StereoEnhancer,
+        Self::SoundMaxer,
+        Self::GuitarAmp,
         Self::TubeStage,
         Self::SubOctaver,
         Self::StereoImager,
         Self::Bypass,
     ];
 
-    pub const SHORT_LABELS: [&'static str; 33] = [
+    pub const SHORT_LABELS: [&'static str; 36] = [
         "Hall",
         "VintRev",
         "Plate",
@@ -155,6 +161,9 @@ impl FxType {
         "XTEC5",
         "WaveDes",
         "Exciter",
+        "Enhancr",
+        "SndMax",
+        "GtrAmp",
         "Tube",
         "SubOct",
         "Imager",
@@ -192,6 +201,9 @@ impl FxType {
             | Self::XtecEq5
             | Self::WaveDesigner
             | Self::StereoExciter
+            | Self::StereoEnhancer
+            | Self::SoundMaxer
+            | Self::GuitarAmp
             | Self::TubeStage
             | Self::SubOctaver
             | Self::StereoImager => FxCategory::EqEnhancer,
@@ -230,6 +242,9 @@ impl FxType {
             Self::XtecEq5 => "XTEC-EQ5 (Pultec MEQ-5)",
             Self::WaveDesigner => "Wave Designer",
             Self::StereoExciter => "Stereo Exciter",
+            Self::StereoEnhancer => "Stereo Enhancer",
+            Self::SoundMaxer => "Sound Maxer (BBE Sonic)",
+            Self::GuitarAmp => "Guitar Amp (Tube Sim)",
             Self::TubeStage => "Tube / Tape Stage",
             Self::SubOctaver => "Sub Octaver",
             Self::StereoImager => "Stereo Imager",
@@ -238,7 +253,10 @@ impl FxType {
     }
 
     pub fn short_label(self) -> &'static str {
-        let idx = Self::ALL.iter().position(|&t| t == self).unwrap_or(32);
+        let idx = Self::ALL
+            .iter()
+            .position(|&t| t == self)
+            .unwrap_or(Self::SHORT_LABELS.len() - 1);
         Self::SHORT_LABELS[idx]
     }
 
@@ -294,6 +312,111 @@ fn default_one() -> f32 {
 }
 fn default_true() -> bool {
     true
+}
+fn default_maxer_lo() -> f32 {
+    2.5
+}
+fn default_maxer_proc() -> f32 {
+    3.5
+}
+fn default_five() -> f32 {
+    5.0
+}
+fn default_enh_freq() -> f32 {
+    25.0
+}
+fn default_enh_gain() -> f32 {
+    30.0
+}
+fn default_fifty() -> f32 {
+    50.0
+}
+fn default_hundred() -> f32 {
+    100.0
+}
+fn default_thirty() -> f32 {
+    30.0
+}
+fn default_ten() -> f32 {
+    10.0
+}
+fn default_twenty() -> f32 {
+    20.0
+}
+fn default_twenty_four() -> f32 {
+    24.0
+}
+fn default_twenty_eight() -> f32 {
+    28.0
+}
+fn default_thirty_four() -> f32 {
+    34.0
+}
+fn default_forty() -> f32 {
+    40.0
+}
+fn default_thirty_five() -> f32 {
+    35.0
+}
+fn default_twenty_five() -> f32 {
+    25.0
+}
+fn default_four() -> f32 {
+    4.0
+}
+fn default_one_u8() -> u8 {
+    1
+}
+fn default_two_u8() -> u8 {
+    2
+}
+fn default_vroom_hi_cut() -> f32 {
+    14000.0
+}
+fn default_tube_lo_cut() -> f32 {
+    20.0
+}
+fn default_tube_hi_cut() -> f32 {
+    20000.0
+}
+fn default_tube_lo_freq() -> f32 {
+    120.0
+}
+fn default_tube_hi_freq() -> f32 {
+    4000.0
+}
+fn default_lim_output() -> f32 {
+    -0.5
+}
+fn default_lim_attack() -> f32 {
+    0.20
+}
+fn default_lim_release() -> f32 {
+    120.0
+}
+fn default_seven_u8() -> u8 {
+    7
+}
+fn default_six_u8() -> u8 {
+    6
+}
+fn default_four_u8() -> u8 {
+    4
+}
+fn default_vrev_hi_cut() -> f32 {
+    13000.0
+}
+fn default_six() -> f32 {
+    6.0
+}
+fn default_comb_release() -> f32 {
+    250.0
+}
+fn default_zero_f32_5() -> [f32; 5] {
+    [0.0; 5]
+}
+fn default_false_5() -> [bool; 5] {
+    [false; 5]
 }
 
 /// Parameters for one of the 8 stereo FX slots.
@@ -356,6 +479,236 @@ pub struct FxSlot {
     pub dyn_extra: f32,
     #[serde(default = "default_one")]
     pub fx_mix: f32,
+
+    // Hardware active / bypass toggles (A = main/left, B = right for dual units)
+    #[serde(default = "default_true")]
+    pub fx_active: bool,
+    #[serde(default = "default_true")]
+    pub fx_active_b: bool,
+
+    // Sound Maxer (Dual BBE Sonic Maximizer) Channel A & B parameters
+    #[serde(default = "default_maxer_lo")]
+    pub maxer_lo_a: f32,
+    #[serde(default = "default_maxer_proc")]
+    pub maxer_proc_a: f32,
+    #[serde(default)]
+    pub maxer_gain_a: f32,
+    #[serde(default = "default_maxer_lo")]
+    pub maxer_lo_b: f32,
+    #[serde(default = "default_maxer_proc")]
+    pub maxer_proc_b: f32,
+    #[serde(default)]
+    pub maxer_gain_b: f32,
+
+    // Stereo Enhancer parameters (Out Gain -12..+12, Spread 0..100, Bass/Mid/Hi Gain 0..100, Freq/Q 1..50, Solo)
+    #[serde(default)]
+    pub enh_out_gain_db: f32,
+    #[serde(default)]
+    pub enh_solo: bool,
+    #[serde(default = "default_fifty")]
+    pub enh_spread: f32,
+    #[serde(default = "default_enh_gain")]
+    pub enh_bass_gain: f32,
+    #[serde(default = "default_enh_freq")]
+    pub enh_bass_freq: f32,
+    #[serde(default = "default_enh_gain")]
+    pub enh_mid_gain: f32,
+    #[serde(default = "default_enh_freq")]
+    pub enh_mid_q: f32,
+    #[serde(default = "default_enh_gain")]
+    pub enh_hi_gain: f32,
+    #[serde(default = "default_enh_freq")]
+    pub enh_hi_freq: f32,
+
+    // XTEC-EQ5 extra hardware controls (Transformer ON/OFF, output Gain -12..+12 dB)
+    #[serde(default = "default_true")]
+    pub xtec_transformer: bool,
+    #[serde(default)]
+    pub xtec_gain_db: f32,
+
+    // Fair Compressor extra controls (Bias 0..100%, Balance 0..100%, M/S mode)
+    #[serde(default = "default_fifty")]
+    pub fair_bias_pct: f32,
+    #[serde(default = "default_fifty")]
+    pub fair_balance_pct: f32,
+    #[serde(default)]
+    pub fair_ms_mode: bool,
+
+    // Guitar Amp (Tube Amp Simulator) parameters (0.0..10.0 + Cabinet emulation)
+    #[serde(default = "default_five")]
+    pub amp_preamp: f32,
+    #[serde(default = "default_five")]
+    pub amp_buzz: f32,
+    #[serde(default = "default_five")]
+    pub amp_punch: f32,
+    #[serde(default = "default_five")]
+    pub amp_crunch: f32,
+    #[serde(default = "default_five")]
+    pub amp_drive: f32,
+    #[serde(default = "default_five")]
+    pub amp_level: f32,
+    #[serde(default = "default_five")]
+    pub amp_low: f32,
+    #[serde(default = "default_five")]
+    pub amp_high: f32,
+    #[serde(default = "default_true")]
+    pub amp_cabinet: bool,
+
+    // Sub Octaver (Dual Channel A & B) parameters
+    #[serde(default = "default_hundred")]
+    pub sub_dry_a: f32,
+    #[serde(default)]
+    pub sub_range_a: u8,
+    #[serde(default = "default_thirty")]
+    pub sub_oct1_a: f32,
+    #[serde(default = "default_ten")]
+    pub sub_oct2_a: f32,
+    #[serde(default = "default_hundred")]
+    pub sub_dry_b: f32,
+    #[serde(default)]
+    pub sub_range_b: u8,
+    #[serde(default = "default_thirty")]
+    pub sub_oct1_b: f32,
+    #[serde(default = "default_ten")]
+    pub sub_oct2_b: f32,
+
+    // Vintage Room (Quantec QRS Layer 1 & Layer 2) parameters
+    #[serde(default)]
+    pub vroom_freeze: bool,
+    #[serde(default = "default_twenty_four")]
+    pub vroom_size: f32,
+    #[serde(default = "default_twenty")]
+    pub vroom_density: f32,
+    #[serde(default = "default_forty")]
+    pub vroom_er_level: f32,
+    #[serde(default)]
+    pub vroom_level_db: f32,
+    #[serde(default = "default_one_u8")]
+    pub vroom_lo_mult_idx: u8,
+    #[serde(default = "default_two_u8")]
+    pub vroom_hi_mult_idx: u8,
+    #[serde(default = "default_vroom_hi_cut")]
+    pub vroom_hi_cut_hz: f32,
+    #[serde(default = "default_twenty_eight")]
+    pub vroom_er_l_ms: f32,
+    #[serde(default = "default_thirty_four")]
+    pub vroom_er_r_ms: f32,
+
+    // Dual Tube Stage / Overdrive (Layer 1 & Layer 2) parameters
+    #[serde(default = "default_thirty_five")]
+    pub tube_drive: f32,
+    #[serde(default = "default_thirty")]
+    pub tube_even: f32,
+    #[serde(default = "default_twenty_five")]
+    pub tube_odd: f32,
+    #[serde(default)]
+    pub tube_gain_db: f32,
+    #[serde(default = "default_tube_lo_cut")]
+    pub tube_lo_cut_hz: f32,
+    #[serde(default = "default_tube_hi_cut")]
+    pub tube_hi_cut_hz: f32,
+    #[serde(default)]
+    pub tube_lo_gain_db: f32,
+    #[serde(default = "default_tube_lo_freq")]
+    pub tube_lo_freq_hz: f32,
+    #[serde(default)]
+    pub tube_hi_gain_db: f32,
+    #[serde(default = "default_tube_hi_freq")]
+    pub tube_hi_freq_hz: f32,
+
+    // Precision Limiter parameters
+    #[serde(default = "default_five")]
+    pub lim_input_db: f32,
+    #[serde(default = "default_lim_output")]
+    pub lim_output_db: f32,
+    #[serde(default = "default_true")]
+    pub lim_stereo_link: bool,
+    #[serde(default)]
+    pub lim_auto_gain: bool,
+    #[serde(default = "default_twenty")]
+    pub lim_squeeze: f32,
+    #[serde(default = "default_four")]
+    pub lim_knee_db: f32,
+    #[serde(default = "default_lim_attack")]
+    pub lim_attack_ms: f32,
+    #[serde(default = "default_lim_release")]
+    pub lim_release_ms: f32,
+
+    // Vintage Reverb / EMT 250 (Layer 1 & Layer 2) parameters
+    #[serde(default)]
+    pub vrev_rear: bool,
+    #[serde(default = "default_true")]
+    pub vrev_vintage: bool,
+    #[serde(default = "default_seven_u8")]
+    pub vrev_decay_idx: u8,
+    #[serde(default = "default_one_u8")]
+    pub vrev_lo_mult_idx: u8,
+    #[serde(default = "default_two_u8")]
+    pub vrev_hi_mult_idx: u8,
+    #[serde(default = "default_vrev_hi_cut")]
+    pub vrev_hi_cut_hz: f32,
+    #[serde(default)]
+    pub vrev_level_db: f32,
+
+    // Stereo Combinator (5-Band Multiband + SBC) parameters
+    #[serde(default = "default_six")]
+    pub comb_attack: f32,
+    #[serde(default = "default_comb_release")]
+    pub comb_release_ms: f32,
+    #[serde(default)]
+    pub comb_auto_rel: bool,
+    #[serde(default = "default_five")]
+    pub comb_sbc_speed: f32,
+    #[serde(default = "default_true")]
+    pub comb_sbc_on: bool,
+    #[serde(default)]
+    pub comb_xover: f32,
+    #[serde(default = "default_true")]
+    pub comb_slope_48db: bool,
+    #[serde(default = "default_six_u8")]
+    pub comb_ratio_idx: u8,
+    #[serde(default)]
+    pub comb_band_sel: u8,
+    #[serde(default)]
+    pub comb_band_solo: bool,
+    #[serde(default = "default_zero_f32_5")]
+    pub comb_band_thr: [f32; 5],
+    #[serde(default = "default_zero_f32_5")]
+    pub comb_band_gain: [f32; 5],
+    #[serde(default = "default_false_5")]
+    pub comb_band_lock: [bool; 5],
+
+    // XTEC EQ1 (Pultec EQP-1A) parameters
+    #[serde(default)]
+    pub xtec1_lo_boost: f32,
+    #[serde(default)]
+    pub xtec1_lo_att: f32,
+    #[serde(default = "default_two_u8")]
+    pub xtec1_lo_freq_idx: u8,
+    #[serde(default = "default_five")]
+    pub xtec1_hi_bw: f32,
+    #[serde(default)]
+    pub xtec1_hi_boost: f32,
+    #[serde(default = "default_four_u8")]
+    pub xtec1_hi_freq_idx: u8,
+    #[serde(default)]
+    pub xtec1_hi_att: f32,
+    #[serde(default = "default_one_u8")]
+    pub xtec1_att_sel_idx: u8,
+
+    // Wave Designer (Dual Channel A & B) parameters
+    #[serde(default)]
+    pub wd_attack_a: f32,
+    #[serde(default)]
+    pub wd_sustain_a: f32,
+    #[serde(default)]
+    pub wd_gain_a: f32,
+    #[serde(default)]
+    pub wd_attack_b: f32,
+    #[serde(default)]
+    pub wd_sustain_b: f32,
+    #[serde(default)]
+    pub wd_gain_b: f32,
 }
 
 impl FxSlot {
@@ -407,6 +760,107 @@ impl FxSlot {
             dyn_knee_or_bias: 0.5,
             dyn_extra: 0.5,
             fx_mix: 1.0,
+            fx_active: true,
+            fx_active_b: true,
+            maxer_lo_a: 2.5,
+            maxer_proc_a: 3.5,
+            maxer_gain_a: 0.0,
+            maxer_lo_b: 2.5,
+            maxer_proc_b: 3.5,
+            maxer_gain_b: 0.0,
+            enh_out_gain_db: 0.0,
+            enh_solo: false,
+            enh_spread: 50.0,
+            enh_bass_gain: 30.0,
+            enh_bass_freq: 25.0,
+            enh_mid_gain: 20.0,
+            enh_mid_q: 25.0,
+            enh_hi_gain: 30.0,
+            enh_hi_freq: 25.0,
+            xtec_transformer: true,
+            xtec_gain_db: 0.0,
+            fair_bias_pct: 50.0,
+            fair_balance_pct: 50.0,
+            fair_ms_mode: false,
+            amp_preamp: 6.5,
+            amp_buzz: 4.5,
+            amp_punch: 5.5,
+            amp_crunch: 5.5,
+            amp_drive: 5.0,
+            amp_level: 5.0,
+            amp_low: 5.0,
+            amp_high: 5.0,
+            amp_cabinet: true,
+            sub_dry_a: 100.0,
+            sub_range_a: 0,
+            sub_oct1_a: 30.0,
+            sub_oct2_a: 10.0,
+            sub_dry_b: 100.0,
+            sub_range_b: 0,
+            sub_oct1_b: 30.0,
+            sub_oct2_b: 10.0,
+            vroom_freeze: false,
+            vroom_size: 24.0,
+            vroom_density: 20.0,
+            vroom_er_level: 40.0,
+            vroom_level_db: 0.0,
+            vroom_lo_mult_idx: 1,
+            vroom_hi_mult_idx: 2,
+            vroom_hi_cut_hz: 14000.0,
+            vroom_er_l_ms: 28.0,
+            vroom_er_r_ms: 34.0,
+            tube_drive: 35.0,
+            tube_even: 30.0,
+            tube_odd: 25.0,
+            tube_gain_db: 0.0,
+            tube_lo_cut_hz: 20.0,
+            tube_hi_cut_hz: 20000.0,
+            tube_lo_gain_db: 0.0,
+            tube_lo_freq_hz: 120.0,
+            tube_hi_gain_db: 0.0,
+            tube_hi_freq_hz: 4000.0,
+            lim_input_db: 5.0,
+            lim_output_db: -0.5,
+            lim_stereo_link: true,
+            lim_auto_gain: false,
+            lim_squeeze: 20.0,
+            lim_knee_db: 4.0,
+            lim_attack_ms: 0.20,
+            lim_release_ms: 120.0,
+            vrev_rear: false,
+            vrev_vintage: true,
+            vrev_decay_idx: 7,
+            vrev_lo_mult_idx: 1,
+            vrev_hi_mult_idx: 2,
+            vrev_hi_cut_hz: 13000.0,
+            vrev_level_db: 0.0,
+            comb_attack: 6.0,
+            comb_release_ms: 250.0,
+            comb_auto_rel: false,
+            comb_sbc_speed: 5.0,
+            comb_sbc_on: true,
+            comb_xover: 0.0,
+            comb_slope_48db: true,
+            comb_ratio_idx: 6,
+            comb_band_sel: 0,
+            comb_band_solo: false,
+            comb_band_thr: [0.0; 5],
+            comb_band_gain: [0.0; 5],
+            comb_band_lock: [false; 5],
+            xtec1_lo_boost: 0.0,
+            xtec1_lo_att: 0.0,
+            xtec1_lo_freq_idx: 2,
+            xtec1_hi_bw: 5.0,
+            xtec1_hi_boost: 0.0,
+            xtec1_hi_freq_idx: 4,
+            xtec1_hi_att: 0.0,
+            xtec1_att_sel_idx: 1,
+            wd_attack_a: 0.0,
+            wd_sustain_a: 0.0,
+            wd_gain_a: 0.0,
+            wd_attack_b: 0.0,
+            wd_sustain_b: 0.0,
+            wd_gain_b: 0.0,
         }
     }
 }

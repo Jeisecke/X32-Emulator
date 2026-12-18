@@ -27,6 +27,14 @@ pub struct GateProcessor {
     env_lin: f32,
     gain_db: f32,
     hold_counter: u32,
+    // Cached exponential coefficients
+    last_sr: f32,
+    last_att_ms: f32,
+    last_rel_ms: f32,
+    fast_att_coeff: f32,
+    fast_rel_coeff: f32,
+    att_coeff: f32,
+    rel_coeff: f32,
 }
 
 impl Default for GateProcessor {
@@ -36,11 +44,43 @@ impl Default for GateProcessor {
             env_lin: 0.0,
             gain_db: 0.0,
             hold_counter: 0,
+            last_sr: -1.0,
+            last_att_ms: -1.0,
+            last_rel_ms: -1.0,
+            fast_att_coeff: 0.0,
+            fast_rel_coeff: 0.0,
+            att_coeff: 0.0,
+            rel_coeff: 0.0,
         }
     }
 }
 
 impl GateProcessor {
+    #[inline]
+    fn ensure_coeffs(&mut self, cfg: &GateConfig, sample_rate: f32) {
+        if (self.last_sr - sample_rate).abs() < 0.1
+            && (self.last_att_ms - cfg.attack_ms).abs() < 1e-4
+            && (self.last_rel_ms - cfg.release_ms).abs() < 1e-4
+        {
+            return;
+        }
+        if (self.last_sr - sample_rate).abs() >= 0.1 {
+            self.fast_att_coeff = (-1.0 / (0.0005 * sample_rate)).exp();
+            self.fast_rel_coeff = (-1.0 / (0.025 * sample_rate)).exp();
+            self.last_sr = sample_rate;
+        }
+        self.att_coeff = if cfg.attack_ms <= 0.05 {
+            0.0
+        } else {
+            let att_samples = (cfg.attack_ms * 0.001 * sample_rate).max(1.0);
+            (-1.0 / att_samples).exp()
+        };
+        let rel_samples = (cfg.release_ms.max(1.0) * 0.001 * sample_rate).max(1.0);
+        self.rel_coeff = (-1.0 / rel_samples).exp();
+        self.last_att_ms = cfg.attack_ms;
+        self.last_rel_ms = cfg.release_ms;
+    }
+
     /// Processes one sample using `key_input` for detection, returning `(output_sample, gain_reduction_db)`.
     pub fn process(
         &mut self,
@@ -54,6 +94,8 @@ impl GateProcessor {
             return (input, 0.0);
         }
 
+        self.ensure_coeffs(cfg, sample_rate);
+
         let sc = apply_key_filter(
             &mut self.sidechain_filter,
             key_input,
@@ -64,12 +106,13 @@ impl GateProcessor {
         );
 
         let abs_sc = sc.abs();
-        let fast_att = (-1.0 / (0.0005 * sample_rate)).exp();
-        let fast_rel = (-1.0 / (0.025 * sample_rate)).exp();
         if abs_sc > self.env_lin {
-            self.env_lin = fast_att * self.env_lin + (1.0 - fast_att) * abs_sc;
+            self.env_lin = self.fast_att_coeff * self.env_lin + (1.0 - self.fast_att_coeff) * abs_sc;
         } else {
-            self.env_lin = fast_rel * self.env_lin + (1.0 - fast_rel) * abs_sc;
+            self.env_lin = self.fast_rel_coeff * self.env_lin + (1.0 - self.fast_rel_coeff) * abs_sc;
+        }
+        if self.env_lin < 1e-24 {
+            self.env_lin = 0.0;
         }
 
         let level_db = linear_to_db(self.env_lin);
@@ -111,18 +154,15 @@ impl GateProcessor {
             }
         };
 
-        let rel_samples = (cfg.release_ms.max(1.0) * 0.001 * sample_rate).max(1.0);
         let coeff = if target_att_db > self.gain_db {
-            if cfg.attack_ms <= 0.05 {
-                0.0
-            } else {
-                let att_samples = (cfg.attack_ms * 0.001 * sample_rate).max(1.0);
-                (-1.0 / att_samples).exp()
-            }
+            self.att_coeff
         } else {
-            (-1.0 / rel_samples).exp()
+            self.rel_coeff
         };
         self.gain_db = coeff * self.gain_db + (1.0 - coeff) * target_att_db;
+        if self.gain_db.abs() < 1e-20 {
+            self.gain_db = 0.0;
+        }
 
         let out = input * db_to_linear(self.gain_db);
         (out, (-self.gain_db).max(0.0))
@@ -136,6 +176,14 @@ pub struct CompressorProcessor {
     rms_sq_env: f32,
     gr_db: f32,
     hold_counter: u32,
+    // Cached exponential coefficients
+    last_sr: f32,
+    last_att_ms: f32,
+    last_rel_ms: f32,
+    rms_coeff: f32,
+    att_coeff: f32,
+    rel_coeff: f32,
+    lin_step: f32,
 }
 
 impl Default for CompressorProcessor {
@@ -145,11 +193,43 @@ impl Default for CompressorProcessor {
             rms_sq_env: 0.0,
             gr_db: 0.0,
             hold_counter: 0,
+            last_sr: -1.0,
+            last_att_ms: -1.0,
+            last_rel_ms: -1.0,
+            rms_coeff: 0.0,
+            att_coeff: 0.0,
+            rel_coeff: 0.0,
+            lin_step: 0.0,
         }
     }
 }
 
 impl CompressorProcessor {
+    #[inline]
+    fn ensure_coeffs(&mut self, cfg: &DynamicsConfig, sample_rate: f32) {
+        if (self.last_sr - sample_rate).abs() < 0.1
+            && (self.last_att_ms - cfg.attack_ms).abs() < 1e-4
+            && (self.last_rel_ms - cfg.release_ms).abs() < 1e-4
+        {
+            return;
+        }
+        if (self.last_sr - sample_rate).abs() >= 0.1 {
+            self.rms_coeff = (-1.0 / (0.010 * sample_rate)).exp();
+            self.last_sr = sample_rate;
+        }
+        self.att_coeff = if cfg.attack_ms <= 0.05 {
+            0.0
+        } else {
+            let att_samples = (cfg.attack_ms * 0.001 * sample_rate).max(1.0);
+            (-1.0 / att_samples).exp()
+        };
+        let rel_samples = (cfg.release_ms.max(1.0) * 0.001 * sample_rate).max(1.0);
+        self.rel_coeff = (-1.0 / rel_samples).exp();
+        self.lin_step = (20.0 / rel_samples).max(1e-5);
+        self.last_att_ms = cfg.attack_ms;
+        self.last_rel_ms = cfg.release_ms;
+    }
+
     /// Processes one mono sample using `key_input` for detection, returning `(output_sample, gain_reduction_db)`.
     pub fn process(
         &mut self,
@@ -163,6 +243,8 @@ impl CompressorProcessor {
             return (input, 0.0);
         }
 
+        self.ensure_coeffs(cfg, sample_rate);
+
         let sc = apply_key_filter(
             &mut self.sidechain_filter,
             key_input,
@@ -175,22 +257,21 @@ impl CompressorProcessor {
         let det_db = match cfg.det_mode {
             DetMode::Peak => linear_to_db(sc.abs()),
             DetMode::Rms => {
-                let rms_coeff = (-1.0 / (0.010 * sample_rate)).exp();
-                self.rms_sq_env = rms_coeff * self.rms_sq_env + (1.0 - rms_coeff) * (sc * sc);
+                self.rms_sq_env = self.rms_coeff * self.rms_sq_env + (1.0 - self.rms_coeff) * (sc * sc);
+                if self.rms_sq_env < 1e-24 {
+                    self.rms_sq_env = 0.0;
+                }
                 linear_to_db(self.rms_sq_env.sqrt())
             }
         };
 
         let target_gr_db = cfg.transfer_gr_db(det_db);
 
-        let rel_samples = (cfg.release_ms.max(1.0) * 0.001 * sample_rate).max(1.0);
         if target_gr_db > self.gr_db {
             if cfg.attack_ms <= 0.05 {
                 self.gr_db = target_gr_db;
             } else {
-                let att_samples = (cfg.attack_ms * 0.001 * sample_rate).max(1.0);
-                let coeff = (-1.0 / att_samples).exp();
-                self.gr_db = coeff * self.gr_db + (1.0 - coeff) * target_gr_db;
+                self.gr_db = self.att_coeff * self.gr_db + (1.0 - self.att_coeff) * target_gr_db;
             }
             self.hold_counter = ((cfg.hold_ms * 0.001) * sample_rate) as u32;
         } else if self.hold_counter > 0 {
@@ -198,14 +279,15 @@ impl CompressorProcessor {
         } else {
             match cfg.env_mode {
                 EnvMode::Log => {
-                    let coeff = (-1.0 / rel_samples).exp();
-                    self.gr_db = coeff * self.gr_db + (1.0 - coeff) * target_gr_db;
+                    self.gr_db = self.rel_coeff * self.gr_db + (1.0 - self.rel_coeff) * target_gr_db;
                 }
                 EnvMode::Lin => {
-                    let step = (20.0 / rel_samples).max(1e-5);
-                    self.gr_db = (self.gr_db - step).max(target_gr_db);
+                    self.gr_db = (self.gr_db - self.lin_step).max(target_gr_db);
                 }
             }
+        }
+        if self.gr_db < 1e-20 {
+            self.gr_db = 0.0;
         }
 
         let auto_db = cfg.auto_gain_db();

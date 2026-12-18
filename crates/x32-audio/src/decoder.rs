@@ -188,7 +188,7 @@ pub fn load_multitrack_folder(dir: &Path, split_stereo: bool) -> Result<Vec<Audi
                     .map(|ext| {
                         matches!(
                             ext.to_ascii_lowercase().as_str(),
-                            "wav" | "mp3" | "flac"
+                            "wav" | "aiff" | "aif" | "mp3" | "flac"
                         )
                     })
                     .unwrap_or(false)

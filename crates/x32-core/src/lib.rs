@@ -24,7 +24,7 @@ pub use routing::{
     AuxInRemap, InputBlockSource, MonitorConfig, OscillatorType, OutputAssignment,
     OutputBlockSource, OutputSource, OutputTap, RoutingConfig, SoloMode, XlrOutBlockSource,
 };
-pub use scene::{initialize_console, ChannelPreset, Scene, ShowFile};
+pub use scene::{initialize_console, ChannelPreset, RecallSafes, Scene, ShowFile};
 
 /// Currently selected strip on the X32 Compact surface (drives Channel Strip & TFT Home/EQ/Dyn).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +60,8 @@ pub struct ConsoleState {
     pub active_bus_for_sends: usize,
     pub rta_follow_selected: bool,
     pub rta_source_bus: Option<usize>,
+    #[serde(default)]
+    pub recall_safes: RecallSafes,
 }
 
 impl Default for ConsoleState {
@@ -81,6 +83,7 @@ impl Default for ConsoleState {
             active_bus_for_sends: 0,
             rta_follow_selected: true,
             rta_source_bus: None,
+            recall_safes: RecallSafes::default(),
         }
     }
 }
@@ -319,5 +322,37 @@ mod tests {
         state.dcas[0].fader = db_to_fader(-6.0);
         let gain = state.dca_gain_linear(state.channels[2].dca_mask);
         assert!((linear_to_db(gain) - (-6.0)).abs() < 0.05);
+    }
+
+    #[test]
+    fn scene_recall_respects_recall_safes() {
+        let mut live = ConsoleState::default();
+        live.channels[0].fader = 0.25;
+        live.main_bus.lr_fader = 0.75;
+        live.routing.input_blocks[0] = InputBlockSource::Card1_8;
+
+        let scene = Scene {
+            name: "Verse".to_string(),
+            notes: String::new(),
+            state: Box::new(live.clone()),
+        };
+
+        // Mutate live console after saving scene
+        live.channels[0].fader = 0.90;
+        live.main_bus.lr_fader = 0.50;
+        live.routing.input_blocks[0] = InputBlockSource::Local1_8;
+        live.recall_safes = RecallSafes {
+            routing: true,
+            main_lr: true,
+            ..Default::default()
+        };
+
+        let safes = live.recall_safes;
+        scene.recall_into(&mut live, &safes);
+
+        // Non-safe channel fader is recalled, while Main LR & Routing remain protected
+        assert!((live.channels[0].fader - 0.25).abs() < 1e-6);
+        assert!((live.main_bus.lr_fader - 0.50).abs() < 1e-6);
+        assert_eq!(live.routing.input_blocks[0], InputBlockSource::Local1_8);
     }
 }

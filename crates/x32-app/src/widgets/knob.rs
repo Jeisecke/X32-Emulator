@@ -1,6 +1,9 @@
 use std::f32::consts::PI;
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2};
+use egui::{
+    Align2, Color32, FontId, LayerId, Order, Pos2, Rect, Response, Sense, Shape, Stroke,
+    StrokeKind, Ui, Vec2,
+};
 use x32_core::fader_to_db;
 
 fn norm_to_val(t: f32, min: f32, max: f32, logarithmic: bool) -> f32 {
@@ -419,7 +422,7 @@ pub fn x32_compact_bar(
     response.on_hover_text(format!("{label}: {val_text}\n(Horizontal ziehen / Scrollen, Doppelklick = Reset)"))
 }
 
-/// Hardware-style X32 rotary encoder with glowing LED collar ring for continuous values.
+/// Hardware-style X32 rotary encoder with glowing 13-LED collar ring for continuous values.
 pub fn rotary_knob(
     ui: &mut Ui,
     label: &str,
@@ -431,48 +434,123 @@ pub fn rotary_knob(
     ring_color: Color32,
     size: f32,
 ) -> Response {
-    let total_size = Vec2::new(size.max(30.0), size + 20.0);
+    rotary_knob_ex(ui, label, value, min, max, default, unit, ring_color, size, false, true)
+}
+
+/// Hardware-style X32 rotary encoder with center-out bipolar 13-LED collar (for Pan / EQ Gain).
+pub fn rotary_knob_bipolar(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut f32,
+    min: f32,
+    max: f32,
+    default: f32,
+    unit: &str,
+    ring_color: Color32,
+    size: f32,
+) -> Response {
+    rotary_knob_ex(ui, label, value, min, max, default, unit, ring_color, size, true, true)
+}
+
+/// Plain dark rubberized X32 TFT bottom hardware encoder without LED collar.
+#[allow(clippy::too_many_arguments)]
+pub fn rotary_knob_hardware_plain(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut f32,
+    min: f32,
+    max: f32,
+    default: f32,
+    unit: &str,
+    ring_color: Color32,
+    size: f32,
+) -> Response {
+    rotary_knob_ex(ui, label, value, min, max, default, unit, ring_color, size, false, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rotary_knob_ex(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut f32,
+    min: f32,
+    max: f32,
+    default: f32,
+    unit: &str,
+    ring_color: Color32,
+    size: f32,
+    bipolar: bool,
+    show_led_collar: bool,
+) -> Response {
+    let total_size = Vec2::new(size.max(30.0_f32), size + 20.0_f32);
     let (rect, mut response) = ui.allocate_exact_size(total_size, Sense::click_and_drag());
 
-    let span = (max - min).max(1e-5);
+    let span = (max - min).max(1e-5_f32);
     if response.double_clicked() {
         *value = default.clamp(min, max);
         response.mark_changed();
     } else if response.dragged() {
         let delta_y = -response.drag_delta().y;
         let fine = if ui.input(|i| i.modifiers.shift) {
-            0.2
+            0.2_f32
         } else {
-            1.0
+            1.0_f32
         };
-        let step = (delta_y / 140.0) * span * fine;
-        if step.abs() > 0.0 {
+        let step = (delta_y / 140.0_f32) * span * fine;
+        if step.abs() > 0.0_f32 {
             *value = (*value + step).clamp(min, max);
             response.mark_changed();
         }
     } else if response.hovered() {
         let scale = crate::widgets::scroll_step_scale(ui.input(|i| i.raw_scroll_delta.y));
-        if scale != 0.0 {
-            let step = scale * span * 0.025;
+        if scale != 0.0_f32 {
+            let fine = if ui.input(|i| i.modifiers.shift) {
+                0.25_f32
+            } else {
+                1.0_f32
+            };
+            let step = scale * span * 0.025_f32 * fine;
             *value = (*value + step).clamp(min, max);
             response.mark_changed();
         }
     }
 
-    let val_text = if span >= 500.0 && *value >= 1000.0 {
-        format!("{:.1}k{unit}", *value / 1000.0)
-    } else if span <= 20.0 {
+    let val_text = if unit == "Pan" {
+        let p = (*value * 100.0_f32).round() as i32;
+        if p == 0 {
+            "C".to_string()
+        } else if p < 0 {
+            format!("L{}", -p)
+        } else {
+            format!("R{p}")
+        }
+    } else if span >= 500.0_f32 && *value >= 1000.0_f32 {
+        format!("{:.1}k{unit}", *value / 1000.0_f32)
+    } else if span <= 20.0_f32 {
         format!("{:.1}{unit}", *value)
     } else {
         format!("{:.0}{unit}", *value)
     };
-    let norm = ((*value - min) / span).clamp(0.0, 1.0);
+    let norm = ((*value - min) / span).clamp(0.0_f32, 1.0_f32);
 
     if ui.is_rect_visible(rect) {
-        draw_knob_visual(ui, rect, size, label, &val_text, norm, ring_color);
+        draw_knob_visual(
+            ui,
+            rect,
+            size,
+            label,
+            &val_text,
+            norm,
+            ring_color,
+            bipolar,
+            show_led_collar,
+            response.dragged(),
+        );
     }
 
-    response.on_hover_text(format!("{label}: {:.2} {unit} (Doppelklick = Reset)", *value))
+    response.on_hover_text(format!(
+        "{label}: {val_text} (Doppelklick = Reset | Shift = Fein)"
+    ))
 }
 
 /// Discrete stepped rotary encoder for enum/list selections (e.g., EQ Mode, EQ Band).
@@ -486,6 +564,34 @@ pub fn discrete_knob(
     labels: &[&str],
     ring_color: Color32,
     size: f32,
+) -> Response {
+    discrete_knob_ex(ui, id_salt, label, index, labels, ring_color, size, true)
+}
+
+/// Plain dark rubberized stepped TFT hardware encoder without LED collar.
+#[allow(clippy::too_many_arguments)]
+pub fn discrete_knob_hardware_plain(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash,
+    label: &str,
+    index: &mut usize,
+    labels: &[&str],
+    ring_color: Color32,
+    size: f32,
+) -> Response {
+    discrete_knob_ex(ui, id_salt, label, index, labels, ring_color, size, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn discrete_knob_ex(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash,
+    label: &str,
+    index: &mut usize,
+    labels: &[&str],
+    ring_color: Color32,
+    size: f32,
+    show_led_collar: bool,
 ) -> Response {
     let total_size = Vec2::new(size.max(34.0), size + 20.0);
     let (rect, mut response) = ui.allocate_exact_size(total_size, Sense::click_and_drag());
@@ -555,7 +661,18 @@ pub fn discrete_knob(
     let val_text = labels[*index];
 
     if ui.is_rect_visible(rect) {
-        draw_knob_visual(ui, rect, size, label, val_text, norm, ring_color);
+        draw_knob_visual(
+            ui,
+            rect,
+            size,
+            label,
+            val_text,
+            norm,
+            ring_color,
+            false,
+            show_led_collar,
+            response.dragged(),
+        );
     }
 
     response.on_hover_text(format!(
@@ -563,6 +680,7 @@ pub fn discrete_knob(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_knob_visual(
     ui: &Ui,
     rect: egui::Rect,
@@ -571,47 +689,124 @@ fn draw_knob_visual(
     val_text: &str,
     norm: f32,
     ring_color: Color32,
+    bipolar: bool,
+    show_led_collar: bool,
+    dragging: bool,
 ) {
     let painter = ui.painter();
-    let center = Pos2::new(rect.center().x, rect.top() + size * 0.48);
-    let radius = size * 0.34;
+    let center = Pos2::new(rect.center().x, rect.top() + size * 0.48_f32);
+    let radius = size * 0.33_f32;
 
     painter.text(
-        Pos2::new(rect.center().x, rect.bottom() - 12.0),
+        Pos2::new(rect.center().x, rect.bottom() - 12.0_f32),
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(9.5),
-        Color32::from_rgb(185, 194, 206),
+        FontId::proportional(9.0_f32),
+        Color32::from_rgb(188, 196, 210),
     );
     painter.text(
-        Pos2::new(rect.center().x, rect.bottom() - 2.0),
+        Pos2::new(rect.center().x, rect.bottom() - 2.0_f32),
         Align2::CENTER_CENTER,
         val_text,
-        FontId::monospace(9.5),
+        FontId::monospace(9.0_f32),
         ring_color,
     );
 
-    let start_ang = 0.75 * PI;
-    let sweep = 1.5 * PI;
-    let active_leds = (norm * 13.0).round() as usize;
+    let start_ang = 0.75_f32 * PI;
+    let sweep = 1.5_f32 * PI;
 
-    for i in 0..=12 {
-        let t = i as f32 / 12.0;
-        let ang = start_ang + t * sweep;
-        let led_pos = center + Vec2::new(ang.cos(), ang.sin()) * (radius + 5.0);
-        let c = if i <= active_leds {
-            ring_color
-        } else {
-            Color32::from_rgb(42, 46, 54)
-        };
-        painter.circle_filled(led_pos, 1.8, c);
+    if show_led_collar {
+        // 13 discrete X32 LED collar segments across 270 deg arc
+        let active_idx = (norm * 12.0_f32).round() as usize;
+
+        for i in 0..=12 {
+            let t = i as f32 / 12.0_f32;
+            let ang = start_ang + t * sweep;
+            let led_pos = center + Vec2::new(ang.cos(), ang.sin()) * (radius + 4.8_f32);
+            let lit = if bipolar {
+                if active_idx >= 6 {
+                    i >= 6 && i <= active_idx
+                } else {
+                    i <= 6 && i >= active_idx
+                }
+            } else {
+                i <= active_idx
+            };
+            let led_r = if bipolar && i == 6 { 2.0_f32 } else { 1.7_f32 };
+            let c = if lit {
+                ring_color
+            } else {
+                Color32::from_rgb(38, 42, 50)
+            };
+            if lit {
+                painter.circle_filled(led_pos, led_r + 1.0_f32, ring_color.linear_multiply(0.24_f32));
+            }
+            painter.circle_filled(led_pos, led_r, c);
+        }
+    } else {
+        // Recessed circular dark encoder bezel for plain TFT hardware encoders
+        painter.circle_filled(center, radius + 4.2_f32, Color32::from_rgb(20, 22, 26));
+        painter.circle_stroke(
+            center,
+            radius + 4.2_f32,
+            Stroke::new(1.0_f32, Color32::from_rgb(56, 60, 68)),
+        );
     }
 
-    painter.circle_filled(center, radius, Color32::from_rgb(46, 50, 58));
-    painter.circle_stroke(center, radius, Stroke::new(1.3, Color32::from_rgb(20, 22, 26)));
+    // Knurled metallic two-ring encoder cap + subtle drop shadow
+    painter.circle_filled(
+        center + Vec2::new(1.0_f32, 1.8_f32),
+        radius + 0.5_f32,
+        Color32::from_rgba_unmultiplied(0, 0, 0, 110),
+    );
+    painter.circle_filled(center, radius, Color32::from_rgb(54, 60, 70));
+    painter.circle_stroke(
+        center,
+        radius,
+        Stroke::new(1.3_f32, Color32::from_rgb(20, 22, 26)),
+    );
+    painter.circle_filled(center, radius * 0.76_f32, Color32::from_rgb(36, 40, 48));
+    painter.circle_stroke(
+        center,
+        radius * 0.76_f32,
+        Stroke::new(0.8_f32, Color32::from_rgb(76, 84, 96)),
+    );
 
     let pointer_ang = start_ang + norm * sweep;
-    let p_in = center + Vec2::new(pointer_ang.cos(), pointer_ang.sin()) * (radius * 0.25);
-    let p_out = center + Vec2::new(pointer_ang.cos(), pointer_ang.sin()) * (radius * 0.85);
-    painter.line_segment([p_in, p_out], Stroke::new(2.0, Color32::from_rgb(240, 244, 248)));
+    let p_in = center + Vec2::new(pointer_ang.cos(), pointer_ang.sin()) * (radius * 0.22_f32);
+    let p_out = center + Vec2::new(pointer_ang.cos(), pointer_ang.sin()) * (radius * 0.88_f32);
+    painter.line_segment(
+        [p_in, p_out],
+        Stroke::new(2.0_f32, Color32::from_rgb(242, 246, 252)),
+    );
+
+    if dragging {
+        let fine = ui.input(|i| i.modifiers.shift);
+        let hud_txt = if fine {
+            format!("{label}: {val_text} [FINE]")
+        } else {
+            format!("{label}: {val_text}")
+        };
+        let hud_w = (hud_txt.len() as f32 * 6.0_f32 + 12.0_f32).max(58.0_f32);
+        let hud_pos = Pos2::new(rect.center().x, (rect.top() - 8.0_f32).max(12.0_f32));
+        let hud_rect = Rect::from_center_size(hud_pos, Vec2::new(hud_w, 15.0_f32));
+        let fg_painter = ui.ctx().layer_painter(LayerId::new(
+            Order::Tooltip,
+            ui.make_persistent_id(("knob_hud", rect.left().to_bits(), rect.top().to_bits())),
+        ));
+        fg_painter.rect_filled(hud_rect, 3.0_f32, Color32::from_rgb(14, 22, 34));
+        fg_painter.rect_stroke(
+            hud_rect,
+            3.0_f32,
+            Stroke::new(1.0_f32, ring_color),
+            StrokeKind::Inside,
+        );
+        fg_painter.text(
+            hud_rect.center(),
+            Align2::CENTER_CENTER,
+            hud_txt,
+            FontId::monospace(8.5_f32),
+            Color32::from_rgb(242, 246, 252),
+        );
+    }
 }

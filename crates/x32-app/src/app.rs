@@ -4,14 +4,16 @@ use crossbeam_channel::{bounded, Receiver, Sender};
 use egui::{Color32, ComboBox, RichText, Vec2};
 use x32_audio::{start_best_audio_backend, AudioBackend, MultitrackTransport};
 use x32_core::{
-    ConsoleCommand, ConsoleState, ListenPoint, MeterSnapshot, PatchbayState, Scene, ShowFile,
+    ConsoleCommand, ConsoleState, ListenPoint, MeterSnapshot, PatchbayState, Scene,
+    SelectedStrip, ShowFile,
 };
 use x32_dsp::DspEngine;
 use x32_learn::LearningSession;
 
 use crate::views::{
-    console::{render_console_view, ConsoleUiState},
+    console::{render_console_view, ConsoleUiState, LeftFaderLayer},
     patchbay::{render_patchbay_view, PatchbayUiState},
+    tft_screen::TftMainPage,
     transport::{render_transport_view, TransportUiState},
     tutor::render_tutor_panel,
 };
@@ -140,17 +142,141 @@ impl X32EmulatorApp {
             }
         }
     }
+
+    fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let mut sync_needed = false;
+        ctx.input(|i| {
+            if i.key_pressed(egui::Key::Space) {
+                let playing = self.transport.is_playing();
+                self.transport.set_playing(!playing);
+            }
+            if i.key_pressed(egui::Key::ArrowLeft) {
+                self.console_ui.tft.prev_subtab();
+            }
+            if i.key_pressed(egui::Key::ArrowRight) {
+                self.console_ui.tft.next_subtab();
+            }
+            if i.key_pressed(egui::Key::S) {
+                self.console.sends_on_fader = !self.console.sends_on_fader;
+                sync_needed = true;
+            }
+            if i.key_pressed(egui::Key::U) {
+                self.console_ui.tft.utility_open = !self.console_ui.tft.utility_open;
+            }
+            if i.key_pressed(egui::Key::Escape) {
+                if self.console_ui.tft.utility_open {
+                    self.console_ui.tft.utility_open = false;
+                } else if self.console.any_solo_active() {
+                    self.console.clear_all_solos();
+                    sync_needed = true;
+                }
+            }
+            if i.key_pressed(egui::Key::M) {
+                match self.console.selected {
+                    SelectedStrip::Input(idx) => {
+                        self.console.channels[idx].mute = !self.console.channels[idx].mute;
+                        sync_needed = true;
+                    }
+                    SelectedStrip::Aux(idx) => {
+                        self.console.aux_channels[idx].mute = !self.console.aux_channels[idx].mute;
+                        sync_needed = true;
+                    }
+                    SelectedStrip::FxReturn(idx) => {
+                        self.console.fx_returns[idx].mute = !self.console.fx_returns[idx].mute;
+                        sync_needed = true;
+                    }
+                    SelectedStrip::MixBus(idx) => {
+                        self.console.mix_buses[idx].mute = !self.console.mix_buses[idx].mute;
+                        sync_needed = true;
+                    }
+                    SelectedStrip::Matrix(idx) => {
+                        self.console.matrices[idx].mute = !self.console.matrices[idx].mute;
+                        sync_needed = true;
+                    }
+                    SelectedStrip::MainLr => {
+                        self.console.main_bus.lr_mute = !self.console.main_bus.lr_mute;
+                        sync_needed = true;
+                    }
+                    SelectedStrip::MainMc => {
+                        self.console.main_bus.mc_mute = !self.console.main_bus.mc_mute;
+                        sync_needed = true;
+                    }
+                    SelectedStrip::Dca(idx) => {
+                        self.console.dcas[idx].mute = !self.console.dcas[idx].mute;
+                        sync_needed = true;
+                    }
+                }
+            }
+
+            let fn_pages = [
+                (egui::Key::F1, TftMainPage::Home),
+                (egui::Key::F2, TftMainPage::Meters),
+                (egui::Key::F3, TftMainPage::Routing),
+                (egui::Key::F4, TftMainPage::Setup),
+                (egui::Key::F5, TftMainPage::Library),
+                (egui::Key::F6, TftMainPage::Effects),
+                (egui::Key::F7, TftMainPage::MuteGrp),
+                (egui::Key::F8, TftMainPage::Scenes),
+            ];
+            for (key, page) in fn_pages {
+                if i.key_pressed(key) {
+                    self.console_ui.tft.page = page;
+                    self.console_ui.tft.utility_open = false;
+                }
+            }
+
+            let num_keys = [
+                egui::Key::Num1,
+                egui::Key::Num2,
+                egui::Key::Num3,
+                egui::Key::Num4,
+                egui::Key::Num5,
+                egui::Key::Num6,
+                egui::Key::Num7,
+                egui::Key::Num8,
+            ];
+            for (slot, key) in num_keys.into_iter().enumerate() {
+                if i.key_pressed(key) {
+                    self.console.selected = match self.console_ui.left_layer {
+                        LeftFaderLayer::Ch1_8 => SelectedStrip::Input(slot),
+                        LeftFaderLayer::Ch9_16 => SelectedStrip::Input(8 + slot),
+                        LeftFaderLayer::Ch17_24 => SelectedStrip::Input(16 + slot),
+                        LeftFaderLayer::Ch25_32 => SelectedStrip::Input(24 + slot),
+                        LeftFaderLayer::AuxUsb => SelectedStrip::Aux(slot),
+                        LeftFaderLayer::FxRtn => SelectedStrip::FxReturn(slot / 2),
+                        LeftFaderLayer::Bus1_8 => SelectedStrip::MixBus(slot),
+                        LeftFaderLayer::Bus9_16 => SelectedStrip::MixBus(8 + slot),
+                    };
+                }
+            }
+        });
+        if sync_needed {
+            self.sync_console();
+        }
+    }
 }
 
 impl eframe::App for X32EmulatorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_keyboard_shortcuts(ctx);
         // Drain all queued meter frames to keep the freshest one
         while let Ok(m) = self.meter_rx.try_recv() {
             self.meters = m;
         }
 
-        // Keep meters & RTA alive at ~50 FPS
-        ctx.request_repaint_after(Duration::from_millis(20));
+        // Adaptive refresh: ~30 FPS when audio/meters are active, ~4 FPS when idle
+        let audio_active = self.transport.is_playing()
+            || self.transport.is_test_signal()
+            || self.console.monitor.osc_on
+            || self.meters.main_lr_db[0] > -85.0
+            || self.meters.main_lr_db[1] > -85.0
+            || self.meters.ch_pre_db.iter().any(|&d| d > -85.0)
+            || self.meters.bus_db.iter().any(|&d| d > -85.0);
+        let interval_ms = if audio_active { 33 } else { 250 };
+        ctx.request_repaint_after(Duration::from_millis(interval_ms));
 
         // Top Navigation & Monitor Bar
         egui::TopBottomPanel::top("top_toolbar").show(ctx, |ui| {
@@ -281,6 +407,16 @@ impl eframe::App for X32EmulatorApp {
                 if ui.button("Show laden").clicked() {
                     self.load_show_dialog();
                 }
+                ui.small_button("? Shortcuts").on_hover_text(
+                    "Tastatur & Haptik:\n\
+                     • Space: Play / Pause\n\
+                     • 1-8: Kanal 1-8 der linken Bank selektieren (SEL)\n\
+                     • F1-F8: TFT-Hauptmenü (HOME..SCENES)\n\
+                     • Pfeil links/rechts: TFT-Unterreiter blättern\n\
+                     • S: Sends on Fader | M: Mute | U: Utility | Esc: Clear Solo\n\
+                     • ASSIGN 1-8: Linksklick = Aktion / Tap Tempo | Rechtsklick = Funktion wechseln\n\
+                     • Shift + Ziehen: Feinregelung | Doppelklick: 0 dB / Reset",
+                );
             });
 
             // Status / Audio backend info bar
@@ -352,6 +488,7 @@ impl eframe::App for X32EmulatorApp {
                     &self.meters,
                     &mut self.console_ui,
                     &mut self.scenes,
+                    self.transport.is_playing(),
                 ) {
                     self.sync_console();
                 }

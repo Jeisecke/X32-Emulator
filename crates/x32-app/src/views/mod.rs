@@ -1,5 +1,7 @@
 pub mod console;
+pub mod fx_faceplates;
 pub mod fx_help;
+pub mod fx_hw_widgets;
 pub mod fx_presets;
 pub mod fx_rack;
 pub mod patchbay;

@@ -443,6 +443,74 @@ mod tests {
     }
 
     #[test]
+    fn sound_maxer_and_hardware_active_bypass() {
+        use crate::fx_dsp::FxSlotProcessor;
+        use x32_core::FxSlot;
+
+        // 1) SoundMaxer dual-channel independent A/B active switches & gain
+        let mut proc = FxSlotProcessor::new(SAMPLE_RATE);
+        let mut slot = FxSlot::default_for_slot(0);
+        slot.fx_type = FxType::SoundMaxer;
+        slot.fx_active = true;
+        slot.fx_active_b = false; // Channel B bypassed
+        slot.maxer_lo_a = 6.0;
+        slot.maxer_proc_a = 6.0;
+        slot.maxer_gain_a = 3.0;
+        slot.maxer_gain_b = 12.0; // Should have no effect when B is bypassed
+
+        let mut max_l = 0.0_f32;
+        let mut max_r_diff = 0.0_f32;
+        for i in 0..512 {
+            let s = 0.2 * (2.0 * std::f32::consts::PI * 100.0 * i as f32 / SAMPLE_RATE).sin();
+            let (ol, or) = proc.process_stereo(s, s, &slot, SAMPLE_RATE);
+            max_l = max_l.max(ol.abs());
+            max_r_diff = max_r_diff.max((or - s).abs());
+        }
+        assert!(max_l > 0.28, "Active Channel A with Lo Contour + Gain must boost signal (got {max_l})");
+        assert!(max_r_diff < 1e-6, "Bypassed Channel B must pass signal untouched (diff={max_r_diff})");
+
+        // 2) LeisureComp hardware ON/OFF switch cleanly bypasses compression & GR
+        let mut comp = FxSlotProcessor::new(SAMPLE_RATE);
+        let mut cslot = FxSlot::default_for_slot(6);
+        cslot.fx_type = FxType::LeisureComp;
+        cslot.fx_active = false;
+        let (ol, or) = comp.process_stereo(0.5, -0.4, &cslot, SAMPLE_RATE);
+        assert!((ol - 0.5).abs() < 1e-6 && (or + 0.4).abs() < 1e-6);
+        assert!(comp.last_gr_db.abs() < 1e-6);
+
+        // 3) StereoEnhancer Solo Mode & GuitarAmp Cabinet simulation
+        let mut enh = FxSlotProcessor::new(SAMPLE_RATE);
+        let mut eslot = FxSlot::default_for_slot(0);
+        eslot.fx_type = FxType::StereoEnhancer;
+        eslot.enh_bass_gain = 80.0;
+        eslot.enh_hi_gain = 80.0;
+        eslot.enh_solo = true;
+        let mut solo_peak = 0.0_f32;
+        for i in 0..256 {
+            let s = 0.25 * (2.0 * std::f32::consts::PI * 100.0 * i as f32 / SAMPLE_RATE).sin();
+            let (ol, or) = enh.process_stereo(s, s * 0.8, &eslot, SAMPLE_RATE);
+            assert!(ol.is_finite() && or.is_finite());
+            solo_peak = solo_peak.max(ol.abs());
+        }
+        assert!(solo_peak > 0.05, "StereoEnhancer Solo mode must emit enhanced delta signal");
+
+        let mut amp = FxSlotProcessor::new(SAMPLE_RATE);
+        let mut aslot = FxSlot::default_for_slot(0);
+        aslot.fx_type = FxType::GuitarAmp;
+        aslot.amp_preamp = 9.0;
+        aslot.amp_drive = 8.5;
+        aslot.amp_cabinet = true;
+        let mut amp_peak = 0.0_f32;
+        for i in 0..256 {
+            let s = 0.3 * (2.0 * std::f32::consts::PI * 330.0 * i as f32 / SAMPLE_RATE).sin();
+            let (ol, or) = amp.process_stereo(s, s, &aslot, SAMPLE_RATE);
+            assert!(ol.is_finite() && or.is_finite());
+            amp_peak = amp_peak.max(ol.abs());
+        }
+        assert!(amp_peak > 0.1, "GuitarAmp with Cabinet must output healthy guitar signal");
+    }
+
+    #[test]
     fn compressor_wide_soft_knee_and_limiter_ratio() {
         use crate::dynamics::CompressorProcessor;
         use x32_core::DynamicsConfig;
@@ -607,5 +675,232 @@ mod tests {
         assert!(early_rms > 0.005, "VintageRoom must produce audible early/tail energy, got {early_rms}");
         assert!(late_rms < early_rms * 0.25, "VintageRoom tail must decay cleanly (early={early_rms}, late={late_rms})");
         assert!(lr_diff_rms > early_rms * 0.3, "VintageRoom stereo output must be decorrelated (L!=R)");
+    }
+
+    #[test]
+    fn four_new_hardware_fx_dsp_behaviors() {
+        use std::f32::consts::PI;
+        use x32_core::FxSlot;
+
+        // 1) Sub Octaver: independent Ch A / Ch B bypass + audible sub-harmonic content
+        let mut sub_proc = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+        let mut sub_slot = FxSlot::default_for_slot(0);
+        sub_slot.fx_type = FxType::SubOctaver;
+        sub_slot.fx_active = true;
+        sub_slot.fx_active_b = false; // Ch B bypassed
+        sub_slot.sub_dry_a = 0.0;
+        sub_slot.sub_oct1_a = 100.0;
+        sub_slot.sub_oct2_a = 0.0;
+        sub_slot.sub_range_a = 1; // MID
+        let mut sub_l_energy = 0.0_f32;
+        for i in 0..4096 {
+            let x = 0.6 * (2.0 * PI * 110.0 * (i as f32 / SAMPLE_RATE)).sin();
+            let (ol, or) = sub_proc.process_stereo(x, x, &sub_slot, SAMPLE_RATE);
+            assert!(ol.is_finite() && or.is_finite());
+            assert!((or - x).abs() < 1e-6, "SubOctaver Ch B must bypass cleanly");
+            sub_l_energy += ol * ol;
+        }
+        assert!(sub_l_energy > 10.0, "SubOctaver Ch A must generate audible sub-octave signal");
+
+        // 2) Vintage Room: Freeze sustains tail energy without NaN or runaway
+        let mut vr_proc = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+        let mut vr_slot = FxSlot::default_for_slot(0);
+        vr_slot.fx_type = FxType::VintageRoom;
+        vr_slot.rev_decay_s = 0.6;
+        vr_slot.vroom_size = 40.0;
+        vr_slot.vroom_density = 24.0;
+        vr_slot.vroom_er_level = 50.0;
+        vr_slot.vroom_freeze = false;
+        for i in 0..4000 {
+            let imp = if i < 256 {
+                0.7 * (2.0 * PI * 440.0 * (i as f32 / SAMPLE_RATE)).sin()
+            } else {
+                0.0
+            };
+            let _ = vr_proc.process_stereo(imp, imp, &vr_slot, SAMPLE_RATE);
+        }
+        vr_slot.vroom_freeze = true;
+        let mut freeze_tail = Vec::with_capacity(12000);
+        for _ in 0..12000 {
+            let (ol, or) = vr_proc.process_stereo(0.0, 0.0, &vr_slot, SAMPLE_RATE);
+            assert!(ol.is_finite() && or.is_finite() && ol.abs() < 4.0);
+            freeze_tail.push(ol);
+        }
+        let early_f = rms(&freeze_tail[0..3000]);
+        let late_f = rms(&freeze_tail[9000..12000]);
+        assert!(late_f > early_f * 0.6, "VintageRoom FREEZE must sustain tail (early={early_f}, late={late_f})");
+
+        // 3) Dual Tube Stage: harmonics and EQ shelf shape the signal
+        let mut ts_proc = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+        let mut ts_slot = FxSlot::default_for_slot(0);
+        ts_slot.fx_type = FxType::TubeStage;
+        ts_slot.tube_drive = 80.0;
+        ts_slot.tube_even = 60.0;
+        ts_slot.tube_odd = 50.0;
+        ts_slot.tube_lo_gain_db = 4.0;
+        ts_slot.tube_hi_gain_db = 3.0;
+        let mut diff_energy = 0.0_f32;
+        for i in 0..4096 {
+            let x = 0.4 * (2.0 * PI * 220.0 * (i as f32 / SAMPLE_RATE)).sin();
+            let (ol, or) = ts_proc.process_stereo(x, x, &ts_slot, SAMPLE_RATE);
+            assert!(ol.is_finite() && or.is_finite());
+            diff_energy += (ol - x).powi(2);
+        }
+        assert!(diff_energy > 1.0, "TubeStage must audibly shape signal");
+
+        // 4) Precision Limiter: strict ceiling + unlinked stereo independence + positive GR
+        let mut lim_proc = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+        let mut lim_slot = FxSlot::default_for_slot(0);
+        lim_slot.fx_type = FxType::PrecisionLimiter;
+        lim_slot.lim_input_db = 12.0;
+        lim_slot.lim_output_db = -0.5;
+        lim_slot.lim_squeeze = 40.0;
+        lim_slot.lim_knee_db = 0.0;
+        lim_slot.lim_stereo_link = false;
+        let ceil = 10.0_f32.powf(-0.5 / 20.0) + 1e-4;
+        let mut max_gr = 0.0_f32;
+        let mut max_l = 0.0_f32;
+        let mut max_r = 0.0_f32;
+        for i in 0..4096 {
+            let xl = 0.8 * (2.0 * PI * 1000.0 * (i as f32 / SAMPLE_RATE)).sin();
+            let xr = 0.02 * (2.0 * PI * 1000.0 * (i as f32 / SAMPLE_RATE)).sin();
+            let (ol, or) = lim_proc.process_stereo(xl, xr, &lim_slot, SAMPLE_RATE);
+            assert!(ol.is_finite() && or.is_finite());
+            assert!(ol.abs() <= ceil && or.abs() <= ceil, "PrecisionLimiter exceeded ceiling");
+            max_gr = max_gr.max(lim_proc.last_gr_db);
+            max_l = max_l.max(ol.abs());
+            max_r = max_r.max(or.abs());
+        }
+        assert!(max_gr > 3.0, "PrecisionLimiter must apply significant GR (got {max_gr})");
+        assert!(max_l > max_r * 0.5, "Unlinked PrecisionLimiter must keep quiet R distinct from loud L");
+    }
+
+    #[test]
+    fn four_more_hardware_fx_dsp_behaviors() {
+        use std::f32::consts::PI;
+        use x32_core::FxSlot;
+
+        // 1) VintageReverb (EMT 250): Front vs Rear produces distinct stereo output + decay scaling
+        let mut p_front = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+        let mut p_rear = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+        let mut s_front = FxSlot::default_for_slot(0);
+        s_front.fx_type = FxType::VintageReverb;
+        s_front.vrev_rear = false;
+        s_front.vrev_decay_idx = 7;
+        let mut s_rear = s_front.clone();
+        s_rear.vrev_rear = true;
+        let mut fr_diff = 0.0_f32;
+        for i in 0..8000 {
+            let imp = if i < 128 { 0.7 } else { 0.0 };
+            let (fl, fr) = p_front.process_stereo(imp, imp * 0.8, &s_front, SAMPLE_RATE);
+            let (rl, rr) = p_rear.process_stereo(imp, imp * 0.8, &s_rear, SAMPLE_RATE);
+            assert!(fl.is_finite() && fr.is_finite() && rl.is_finite() && rr.is_finite());
+            fr_diff += (fl - rl).abs() + (fr - rr).abs();
+        }
+        assert!(fr_diff > 1.0, "VintageReverb Front and Rear must produce distinct quadraphonic outputs");
+
+        // 2) Combinator: Band Lock bypasses GR on locked band; Band Solo isolates selected band
+        let mut cb_proc = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+        let mut cb_slot = FxSlot::default_for_slot(0);
+        cb_slot.fx_type = FxType::Combinator;
+        cb_slot.dyn_threshold_db = -24.0;
+        cb_slot.comb_ratio_idx = 12; // 10:1
+        cb_slot.comb_sbc_on = true;
+        cb_slot.comb_band_lock[0] = true;
+        cb_slot.comb_band_gain[0] = 0.0;
+        for i in 0..4096 {
+            let x = 0.6 * (2.0 * PI * 80.0 * (i as f32 / SAMPLE_RATE)).sin()
+                + 0.6 * (2.0 * PI * 2000.0 * (i as f32 / SAMPLE_RATE)).sin();
+            let (ol, or) = cb_proc.process_stereo(x, x, &cb_slot, SAMPLE_RATE);
+            assert!(ol.is_finite() && or.is_finite());
+        }
+        assert!(cb_proc.last_band_gr_db[0] < 0.01, "Locked band 0 must not compress");
+        assert!(cb_proc.last_band_gr_db[2] > 1.0, "Unlocked mid band must compress");
+
+        cb_slot.comb_band_solo = true;
+        cb_slot.comb_band_sel = 4; // HIGH band solo
+        let mut solo_low_energy = 0.0_f32;
+        for i in 0..2048 {
+            let x = 0.5 * (2.0 * PI * 60.0 * (i as f32 / SAMPLE_RATE)).sin();
+            let (ol, _) = cb_proc.process_stereo(x, x, &cb_slot, SAMPLE_RATE);
+            solo_low_energy += ol * ol;
+        }
+        assert!(solo_low_energy < 1.0, "Soloing HIGH band must strongly attenuate 60 Hz signal (got {solo_low_energy})");
+
+        // 3) XTEC EQ1: discrete boosts and output gain shape output cleanly
+        let mut x1_proc = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+        let mut x1_slot = FxSlot::default_for_slot(0);
+        x1_slot.fx_type = FxType::XtecEq1;
+        x1_slot.xtec1_lo_freq_idx = 2; // 60 Hz
+        x1_slot.xtec1_lo_boost = 8.0;
+        x1_slot.xtec_gain_db = 3.0;
+        let mut x1_diff = 0.0_f32;
+        for i in 0..4096 {
+            let x = 0.25 * (2.0 * PI * 60.0 * (i as f32 / SAMPLE_RATE)).sin();
+            let (ol, or) = x1_proc.process_stereo(x, x, &x1_slot, SAMPLE_RATE);
+            assert!(ol.is_finite() && or.is_finite());
+            x1_diff += (ol - x).abs();
+        }
+        assert!(x1_diff > 10.0, "XtecEq1 boost + gain must audibly shape signal");
+
+        // 4) WaveDesigner: independent A (L) and B (R) channels
+        let mut wd_proc = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+        let mut wd_slot = FxSlot::default_for_slot(0);
+        wd_slot.fx_type = FxType::WaveDesigner;
+        wd_slot.wd_gain_a = 6.0;
+        wd_slot.wd_gain_b = 0.0;
+        wd_slot.wd_attack_a = 0.0;
+        wd_slot.wd_attack_b = 0.0;
+        wd_slot.wd_sustain_a = 0.0;
+        wd_slot.wd_sustain_b = 0.0;
+        let (ol, or) = wd_proc.process_stereo(0.25, 0.25, &wd_slot, SAMPLE_RATE);
+        assert!((or - 0.25).abs() < 1e-4, "WaveDesigner Ch B must stay unity when Ch A gain changes");
+        assert!(ol > 0.45, "WaveDesigner Ch A +6 dB gain must boost Left channel");
+    }
+
+    #[test]
+    fn dsp_engine_realtime_budget_1s() {
+        let mut console = ConsoleState::default();
+        for ch in 0..8 {
+            console.channels[ch].fader = 0.75;
+            console.channels[ch].eq.on = true;
+            console.channels[ch].gate.on = true;
+            console.channels[ch].dynamics.on = true;
+            console.channels[ch].sends[12].on = true;
+            console.channels[ch].sends[12].level = 0.5;
+        }
+        console.fx_returns[0].fader = 0.75;
+        let (_cmd_tx, cmd_rx) = bounded(4);
+        let (meter_tx, _meter_rx) = bounded(4);
+        let mut engine = DspEngine::new(console, PatchbayState::default(), cmd_rx, meter_tx);
+
+        struct Tone8;
+        impl MultitrackFrameProvider for Tone8 {
+            fn fill_stage_block(&mut self, stems: &mut [[f32; BLOCK_SIZE]; 32]) {
+                for ch in 0..8 {
+                    stems[ch].fill(0.15);
+                }
+                for ch in 8..32 {
+                    stems[ch].fill(0.0);
+                }
+            }
+        }
+
+        let mut prov = Tone8;
+        let mut out_l = [0.0_f32; BLOCK_SIZE];
+        let mut out_r = [0.0_f32; BLOCK_SIZE];
+        let start = std::time::Instant::now();
+        for _ in 0..375 {
+            engine.process_block(&mut prov, &mut out_l, &mut out_r);
+        }
+        let elapsed = start.elapsed();
+        eprintln!("Processed 1.0s (375 blocks) in {:?}", elapsed);
+        assert!(out_l.iter().all(|s| s.is_finite()));
+        assert!(out_r.iter().all(|s| s.is_finite()));
+        assert!(
+            elapsed.as_secs_f32() < 0.85,
+            "1s of audio processing exceeded budget: {:?}",
+            elapsed
+        );
     }
 }

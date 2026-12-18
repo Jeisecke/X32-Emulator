@@ -50,38 +50,50 @@ pub fn presets_for_fx(fx_type: FxType) -> &'static [FxPreset] {
         FxType::VintageReverb => &[
             FxPreset {
                 name: "Standard (Init)",
-                hint: "Klassischer EMT250 Allrounder (1.6 s)",
+                hint: "Klassischer EMT250 Allrounder (2.0 s, Front, Vintage)",
                 apply: |s| {
-                    s.rev_pre_delay_ms = 22.0;
-                    s.rev_decay_s = 1.6;
-                    s.rev_size = 0.70;
+                    s.vrev_rear = false;
+                    s.vrev_vintage = true;
+                    s.vrev_decay_idx = 7; // 2.0s
+                    s.vrev_lo_mult_idx = 1; // x1.0
+                    s.vrev_hi_mult_idx = 2; // x0.5
+                    s.rev_pre_delay_ms = 40.0;
+                    s.rev_low_cut_hz = 50.0;
+                    s.vrev_hi_cut_hz = 13000.0;
                     s.rev_mod_depth = 0.25;
-                    s.rev_damp_hz = 6500.0;
-                    s.rev_low_cut_hz = 120.0;
+                    s.vrev_level_db = 0.0;
                 },
             },
             FxPreset {
                 name: "Live Lead Vocal",
                 hint: "Durchsetzungsstarker Hall für Hauptgesang im Band-Mix",
                 apply: |s| {
+                    s.vrev_rear = false;
+                    s.vrev_vintage = true;
+                    s.vrev_decay_idx = 6; // 1.8s
+                    s.vrev_lo_mult_idx = 0; // x0.5
+                    s.vrev_hi_mult_idx = 2; // x0.5
                     s.rev_pre_delay_ms = 30.0;
-                    s.rev_decay_s = 1.8;
-                    s.rev_size = 0.75;
+                    s.rev_low_cut_hz = 200.0;
+                    s.vrev_hi_cut_hz = 13000.0;
                     s.rev_mod_depth = 0.30;
-                    s.rev_damp_hz = 5500.0;
-                    s.rev_low_cut_hz = 150.0;
+                    s.vrev_level_db = 0.0;
                 },
             },
             FxPreset {
                 name: "Retro Snare",
-                hint: "Dichter EMT250 Punch für Rock-Snare",
+                hint: "Dichter EMT250 Punch (Rear) für Rock-Snare",
                 apply: |s| {
-                    s.rev_pre_delay_ms = 12.0;
-                    s.rev_decay_s = 1.2;
-                    s.rev_size = 0.65;
-                    s.rev_mod_depth = 0.15;
-                    s.rev_damp_hz = 7500.0;
-                    s.rev_low_cut_hz = 180.0;
+                    s.vrev_rear = true;
+                    s.vrev_vintage = true;
+                    s.vrev_decay_idx = 4; // 1.2s
+                    s.vrev_lo_mult_idx = 1; // x1.0
+                    s.vrev_hi_mult_idx = 3; // max
+                    s.rev_pre_delay_ms = 10.0;
+                    s.rev_low_cut_hz = 200.0;
+                    s.vrev_hi_cut_hz = 16000.0;
+                    s.rev_mod_depth = 0.16;
+                    s.vrev_level_db = 0.0;
                 },
             },
         ],
@@ -126,14 +138,21 @@ pub fn presets_for_fx(fx_type: FxType) -> &'static [FxPreset] {
         FxType::VintageRoom => &[
             FxPreset {
                 name: "Standard (Init)",
-                hint: "Natürlicher Quantec-Aufnahmeraum (0.8 s)",
+                hint: "Natürlicher Quantec-Aufnahmeraum (2.16 s)",
                 apply: |s| {
-                    s.rev_pre_delay_ms = 8.0;
-                    s.rev_decay_s = 0.8;
-                    s.rev_size = 0.55;
-                    s.rev_mod_depth = 0.15;
-                    s.rev_damp_hz = 6500.0;
-                    s.rev_low_cut_hz = 110.0;
+                    s.rev_pre_delay_ms = 20.0;
+                    s.rev_decay_s = 2.16;
+                    s.vroom_freeze = false;
+                    s.vroom_size = 24.0;
+                    s.vroom_density = 30.0;
+                    s.vroom_lo_mult_idx = 1;
+                    s.vroom_hi_mult_idx = 2;
+                    s.vroom_er_l_ms = 28.0;
+                    s.vroom_er_r_ms = 34.0;
+                    s.rev_low_cut_hz = 89.0;
+                    s.vroom_hi_cut_hz = 10500.0;
+                    s.vroom_er_level = 22.0;
+                    s.vroom_level_db = 0.0;
                 },
             },
             FxPreset {
@@ -142,10 +161,17 @@ pub fn presets_for_fx(fx_type: FxType) -> &'static [FxPreset] {
                 apply: |s| {
                     s.rev_pre_delay_ms = 4.0;
                     s.rev_decay_s = 0.75;
-                    s.rev_size = 0.65;
-                    s.rev_mod_depth = 0.10;
-                    s.rev_damp_hz = 5800.0;
-                    s.rev_low_cut_hz = 100.0;
+                    s.vroom_freeze = false;
+                    s.vroom_size = 42.0;
+                    s.vroom_density = 26.0;
+                    s.vroom_lo_mult_idx = 0;
+                    s.vroom_hi_mult_idx = 2;
+                    s.vroom_er_l_ms = 14.0;
+                    s.vroom_er_r_ms = 22.0;
+                    s.rev_low_cut_hz = 110.0;
+                    s.vroom_hi_cut_hz = 12000.0;
+                    s.vroom_er_level = 58.0;
+                    s.vroom_level_db = 0.0;
                 },
             },
             FxPreset {
@@ -154,10 +180,17 @@ pub fn presets_for_fx(fx_type: FxType) -> &'static [FxPreset] {
                 apply: |s| {
                     s.rev_pre_delay_ms = 12.0;
                     s.rev_decay_s = 0.95;
-                    s.rev_size = 0.60;
-                    s.rev_mod_depth = 0.18;
-                    s.rev_damp_hz = 7000.0;
+                    s.vroom_freeze = false;
+                    s.vroom_size = 34.0;
+                    s.vroom_density = 22.0;
+                    s.vroom_lo_mult_idx = 1;
+                    s.vroom_hi_mult_idx = 3;
+                    s.vroom_er_l_ms = 18.0;
+                    s.vroom_er_r_ms = 24.0;
                     s.rev_low_cut_hz = 140.0;
+                    s.vroom_hi_cut_hz = 14500.0;
+                    s.vroom_er_level = 44.0;
+                    s.vroom_level_db = 0.0;
                 },
             },
         ],
@@ -566,11 +599,12 @@ pub fn presets_for_fx(fx_type: FxType) -> &'static [FxPreset] {
         FxType::LeisureComp => &[
             FxPreset {
                 name: "Standard (Init)",
-                hint: "Seidiger LA-2A Opto-Leveler",
+                hint: "Seidiger LA-2A Opto-Leveler (Gain 40, Peak Red 30)",
                 apply: |s| {
-                    s.dyn_input_db = 4.0;
-                    s.dyn_threshold_db = -12.0;
-                    s.dyn_output_db = 2.0;
+                    s.fx_active = true;
+                    s.dyn_input_db = 2.4;      // ~40 on 0..100 LA-2A dial
+                    s.dyn_threshold_db = -10.8; // ~30 on 0..100 LA-2A dial
+                    s.dyn_output_db = 0.0;
                     s.dyn_knee_or_bias = 0.0;
                     s.fx_mix = 1.0;
                 },
@@ -579,20 +613,22 @@ pub fn presets_for_fx(fx_type: FxType) -> &'static [FxPreset] {
                 name: "Warm Vocal Smooth",
                 hint: "Samtige Kontrolle ohne hörbares Pumpen",
                 apply: |s| {
-                    s.dyn_input_db = 6.5;
-                    s.dyn_threshold_db = -15.0;
-                    s.dyn_output_db = 3.5;
+                    s.fx_active = true;
+                    s.dyn_input_db = 5.0;      // ~47 on 0..100 dial
+                    s.dyn_threshold_db = -15.0; // ~42 on 0..100 dial
+                    s.dyn_output_db = 1.5;
                     s.dyn_knee_or_bias = 0.0;
                     s.fx_mix = 1.0;
                 },
             },
             FxPreset {
                 name: "E-Bass Leveling",
-                hint: "Hält den Bass konstant tragfähig",
+                hint: "Hält den Bass konstant tragfähig (LIMIT-Modus)",
                 apply: |s| {
-                    s.dyn_input_db = 7.5;
-                    s.dyn_threshold_db = -14.0;
-                    s.dyn_output_db = 3.0;
+                    s.fx_active = true;
+                    s.dyn_input_db = 6.5;
+                    s.dyn_threshold_db = -14.4;
+                    s.dyn_output_db = 1.0;
                     s.dyn_knee_or_bias = 1.0;
                     s.fx_mix = 1.0;
                 },
@@ -601,12 +637,15 @@ pub fn presets_for_fx(fx_type: FxType) -> &'static [FxPreset] {
         FxType::FairComp => &[
             FxPreset {
                 name: "Standard (Init)",
-                hint: "Vari-Mu Röhren-Buskompressor",
+                hint: "Vari-Mu Röhren-Buskompressor (Stereo)",
                 apply: |s| {
-                    s.dyn_input_db = 2.0;
-                    s.dyn_threshold_db = -10.0;
-                    s.dyn_ratio = 6.0;
-                    s.dyn_release = 0.40;
+                    s.fx_active = true;
+                    s.dyn_input_db = 0.0;
+                    s.dyn_threshold_db = -10.8; // ~3.0 on 0..10 scale
+                    s.dyn_release = 0.2;        // Time 2
+                    s.fair_bias_pct = 50.0;
+                    s.fair_balance_pct = 50.0;
+                    s.fair_ms_mode = false;
                     s.dyn_output_db = 0.0;
                 },
             },
@@ -614,59 +653,118 @@ pub fn presets_for_fx(fx_type: FxType) -> &'static [FxPreset] {
                 name: "Main Mix Glue",
                 hint: "Sanftes 2-3 dB Summen-Verschweißen für Main LR",
                 apply: |s| {
-                    s.dyn_input_db = 1.5;
-                    s.dyn_threshold_db = -11.0;
-                    s.dyn_ratio = 4.0;
-                    s.dyn_release = 0.55;
+                    s.fx_active = true;
+                    s.dyn_input_db = -2.0;
+                    s.dyn_threshold_db = -14.4; // 4.0
+                    s.dyn_release = 0.4;        // Time 3
+                    s.fair_bias_pct = 65.0;
+                    s.fair_balance_pct = 50.0;
+                    s.fair_ms_mode = false;
                     s.dyn_output_db = 1.0;
+                },
+            },
+            FxPreset {
+                name: "M/S Vocal & Master",
+                hint: "Mid/Side-Modus: Mitte straff, Seiten offen & breit",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.dyn_input_db = -1.5;
+                    s.dyn_threshold_db = -16.2; // 4.5
+                    s.dyn_release = 0.2;        // Time 2
+                    s.fair_bias_pct = 60.0;
+                    s.fair_balance_pct = 50.0;
+                    s.fair_ms_mode = true;
+                    s.dyn_output_db = 1.5;
                 },
             },
         ],
         FxType::Combinator => &[
             FxPreset {
                 name: "Standard (Init)",
-                hint: "5-Band Multiband-Kompressor ausgewogen",
+                hint: "5-Band Multiband-Kompressor ausgewogen mit SBC",
                 apply: |s| {
-                    s.dyn_input_db = 0.0;
-                    s.dyn_threshold_db = -12.0;
-                    s.dyn_ratio = 3.5;
-                    s.dyn_knee_or_bias = 0.5;
-                    s.dyn_output_db = 2.0;
+                    s.fx_active = true;
                     s.fx_mix = 1.0;
+                    s.comb_attack = 6.0;
+                    s.comb_release_ms = 250.0;
+                    s.comb_auto_rel = false;
+                    s.comb_sbc_speed = 5.0;
+                    s.comb_sbc_on = true;
+                    s.comb_xover = 0.0;
+                    s.comb_slope_48db = true;
+                    s.comb_ratio_idx = 6; // 2.5:1
+                    s.dyn_threshold_db = -12.0;
+                    s.dyn_output_db = 0.0;
+                    s.comb_band_solo = false;
+                    s.comb_band_thr = [0.0; 5];
+                    s.comb_band_gain = [0.0; 5];
+                    s.comb_band_lock = [false; 5];
                 },
             },
             FxPreset {
                 name: "FOH Master Polish",
                 hint: "Kontrolliert Dröhnen & grelle Höhen auf Main LR",
                 apply: |s| {
-                    s.dyn_input_db = 1.0;
-                    s.dyn_threshold_db = -14.0;
-                    s.dyn_ratio = 2.8;
-                    s.dyn_knee_or_bias = 0.55;
-                    s.dyn_output_db = 2.5;
+                    s.fx_active = true;
                     s.fx_mix = 1.0;
+                    s.comb_attack = 8.0;
+                    s.comb_release_ms = 200.0;
+                    s.comb_auto_rel = true;
+                    s.comb_sbc_speed = 6.0;
+                    s.comb_sbc_on = true;
+                    s.comb_xover = 4.0;
+                    s.comb_slope_48db = true;
+                    s.comb_ratio_idx = 5; // 2:1
+                    s.dyn_threshold_db = -14.0;
+                    s.dyn_output_db = 1.5;
+                    s.comb_band_solo = false;
+                    s.comb_band_thr = [0.0, 0.0, 0.0, -1.5, -1.0];
+                    s.comb_band_gain = [0.5, 0.0, 0.0, 0.5, 1.0];
+                    s.comb_band_lock = [false; 5];
                 },
             },
         ],
         FxType::PrecisionLimiter => &[
             FxPreset {
-                name: "Standard (Init)",
-                hint: "Transparenter Peak-Schutz (-0.3 dB Ceiling)",
+                name: "Getting Transparency",
+                hint: "Sauberes, unauffälliges Limiting (+5 dB In, -0.5 dB Out, Knee 4 dB)",
                 apply: |s| {
-                    s.dyn_input_db = 0.0;
-                    s.dyn_threshold_db = -6.0;
-                    s.dyn_output_db = -0.3;
-                    s.fx_mix = 1.0;
+                    s.lim_input_db = 5.0;
+                    s.lim_output_db = -0.5;
+                    s.lim_stereo_link = true;
+                    s.lim_auto_gain = false;
+                    s.lim_squeeze = 20.0;
+                    s.lim_knee_db = 4.0;
+                    s.lim_attack_ms = 0.25;
+                    s.lim_release_ms = 126.0;
                 },
             },
             FxPreset {
-                name: "Stream / Broadcast",
-                hint: "Dichtere Lautheit mit sicherem -1.0 dB Limit",
+                name: "Hardwall Limiting",
+                hint: "Brickwall-Schutz mit Stereo Link & Auto Gain (Knee 0 dB, Squeeze 50%)",
                 apply: |s| {
-                    s.dyn_input_db = 3.5;
-                    s.dyn_threshold_db = -8.0;
-                    s.dyn_output_db = -1.0;
-                    s.fx_mix = 1.0;
+                    s.lim_input_db = 5.0;
+                    s.lim_output_db = -0.5;
+                    s.lim_stereo_link = true;
+                    s.lim_auto_gain = true;
+                    s.lim_squeeze = 50.0;
+                    s.lim_knee_db = 0.0;
+                    s.lim_attack_ms = 0.10;
+                    s.lim_release_ms = 60.0;
+                },
+            },
+            FxPreset {
+                name: "Maximum Loudness",
+                hint: "Maximale Lautheit für Livestream / Video (Dual Mono, Squeeze 60%)",
+                apply: |s| {
+                    s.lim_input_db = 5.0;
+                    s.lim_output_db = -0.5;
+                    s.lim_stereo_link = false;
+                    s.lim_auto_gain = false;
+                    s.lim_squeeze = 60.0;
+                    s.lim_knee_db = 3.0;
+                    s.lim_attack_ms = 0.18;
+                    s.lim_release_ms = 80.0;
                 },
             },
         ],
@@ -746,39 +844,51 @@ pub fn presets_for_fx(fx_type: FxType) -> &'static [FxPreset] {
                 name: "Standard (Init)",
                 hint: "Sanfter Pultec Studio-EQ (60 Hz / 10 kHz)",
                 apply: |s| {
-                    s.rev_low_cut_hz = 60.0;
-                    s.dyn_input_db = 3.0;
-                    s.dyn_extra = 0.25;
-                    s.dyn_attack = 0.5;
-                    s.mod_tone_hz = 10000.0;
-                    s.dyn_output_db = 2.5;
-                    s.dyn_knee_or_bias = 0.1;
+                    s.fx_active = true;
+                    s.xtec_transformer = true;
+                    s.xtec_gain_db = 0.0;
+                    s.xtec1_lo_freq_idx = 2; // 60 Hz
+                    s.xtec1_lo_boost = 2.5;
+                    s.xtec1_lo_att = 1.5;
+                    s.xtec1_hi_bw = 5.0;
+                    s.xtec1_hi_freq_idx = 4; // 10 kHz
+                    s.xtec1_hi_boost = 2.0;
+                    s.xtec1_hi_att = 1.0;
+                    s.xtec1_att_sel_idx = 1; // 10 kHz
                 },
             },
             FxPreset {
                 name: "Kick Pultec-Trick (60Hz)",
-                hint: "Boost +6 dB & Atten 45% für massiven Sub & klaren Punch",
+                hint: "Boost 5.5 & Att 4.0 für massiven Sub & klaren Punch",
                 apply: |s| {
-                    s.rev_low_cut_hz = 60.0;
-                    s.dyn_input_db = 6.5;
-                    s.dyn_extra = 0.45;
-                    s.dyn_attack = 0.4;
-                    s.mod_tone_hz = 5000.0;
-                    s.dyn_output_db = 4.0;
-                    s.dyn_knee_or_bias = 0.0;
+                    s.fx_active = true;
+                    s.xtec_transformer = true;
+                    s.xtec_gain_db = 0.0;
+                    s.xtec1_lo_freq_idx = 2; // 60 Hz
+                    s.xtec1_lo_boost = 5.5;
+                    s.xtec1_lo_att = 4.0;
+                    s.xtec1_hi_bw = 4.0;
+                    s.xtec1_hi_freq_idx = 2; // 5 kHz
+                    s.xtec1_hi_boost = 3.5;
+                    s.xtec1_hi_att = 0.0;
+                    s.xtec1_att_sel_idx = 1;
                 },
             },
             FxPreset {
                 name: "Vocal Air (12 kHz)",
                 hint: "Teurer Studio-Seidenglanz ganz oben + warmes Fundament",
                 apply: |s| {
-                    s.rev_low_cut_hz = 100.0;
-                    s.dyn_input_db = 2.0;
-                    s.dyn_extra = 0.15;
-                    s.dyn_attack = 0.70;
-                    s.mod_tone_hz = 12000.0;
-                    s.dyn_output_db = 4.5;
-                    s.dyn_knee_or_bias = 0.05;
+                    s.fx_active = true;
+                    s.xtec_transformer = true;
+                    s.xtec_gain_db = 0.0;
+                    s.xtec1_lo_freq_idx = 3; // 100 Hz
+                    s.xtec1_lo_boost = 2.0;
+                    s.xtec1_lo_att = 1.5;
+                    s.xtec1_hi_bw = 7.0;
+                    s.xtec1_hi_freq_idx = 5; // 12 kHz
+                    s.xtec1_hi_boost = 4.0;
+                    s.xtec1_hi_att = 0.5;
+                    s.xtec1_att_sel_idx = 2; // 20 kHz
                 },
             },
         ],
@@ -811,32 +921,34 @@ pub fn presets_for_fx(fx_type: FxType) -> &'static [FxPreset] {
         FxType::WaveDesigner => &[
             FxPreset {
                 name: "Standard (Neutral)",
-                hint: "Neutralstellung Attack 0% / Sustain 0%",
+                hint: "Neutralstellung Attack 0% / Sustain 0% (Dual A/B)",
                 apply: |s| {
-                    s.dyn_extra = 0.5;
-                    s.dyn_knee_or_bias = 0.5;
-                    s.dyn_output_db = 0.0;
-                    s.fx_mix = 1.0;
+                    s.wd_attack_a = 0.0; s.wd_sustain_a = 0.0; s.wd_gain_a = 0.0;
+                    s.wd_attack_b = 0.0; s.wd_sustain_b = 0.0; s.wd_gain_b = 0.0;
                 },
             },
             FxPreset {
-                name: "Snare Tight & Snap",
-                hint: "Mehr Anschlagknall (+35%), kürzeres Nachdröhnen (-35%)",
+                name: "Kick Punch & Tight",
+                hint: "Extra Kick-Attack (+40%), kürzeres Wummern (-28%)",
                 apply: |s| {
-                    s.dyn_extra = 0.68;
-                    s.dyn_knee_or_bias = 0.32;
-                    s.dyn_output_db = 0.0;
-                    s.fx_mix = 1.0;
+                    s.wd_attack_a = 40.0; s.wd_sustain_a = -28.0; s.wd_gain_a = -2.0;
+                    s.wd_attack_b = 40.0; s.wd_sustain_b = -28.0; s.wd_gain_b = -2.0;
                 },
             },
             FxPreset {
-                name: "Toms Trocknen",
-                hint: "Schneidet Raum-Wummern sauber ab (-50% Sustain)",
+                name: "Snare Snap",
+                hint: "Mehr Anschlagknall (+36%), strafferer Teppich (-30%)",
                 apply: |s| {
-                    s.dyn_extra = 0.60;
-                    s.dyn_knee_or_bias = 0.25;
-                    s.dyn_output_db = 0.0;
-                    s.fx_mix = 1.0;
+                    s.wd_attack_a = 36.0; s.wd_sustain_a = -30.0; s.wd_gain_a = -1.5;
+                    s.wd_attack_b = 36.0; s.wd_sustain_b = -30.0; s.wd_gain_b = -1.5;
+                },
+            },
+            FxPreset {
+                name: "Bass Guitar Attack",
+                hint: "Klarer Saiten-Anschlag (+32%) für E-Bass",
+                apply: |s| {
+                    s.wd_attack_a = 32.0; s.wd_sustain_a = 10.0; s.wd_gain_a = -1.5;
+                    s.wd_attack_b = 32.0; s.wd_sustain_b = 10.0; s.wd_gain_b = -1.5;
                 },
             },
         ],
@@ -845,6 +957,7 @@ pub fn presets_for_fx(fx_type: FxType) -> &'static [FxPreset] {
                 name: "Standard (Init)",
                 hint: "Dezente Hochton-Obertöne",
                 apply: |s| {
+                    s.fx_active = true;
                     s.dyn_extra = 0.35;
                     s.mod_tone_hz = 5500.0;
                     s.fx_mix = 0.65;
@@ -854,33 +967,282 @@ pub fn presets_for_fx(fx_type: FxType) -> &'static [FxPreset] {
                 name: "Akustikgitarre Glanz",
                 hint: "Frischt dumpfe Piezo-Pickups spürbar auf",
                 apply: |s| {
+                    s.fx_active = true;
                     s.dyn_extra = 0.48;
                     s.mod_tone_hz = 6500.0;
                     s.fx_mix = 0.75;
                 },
             },
         ],
+        FxType::StereoEnhancer => &[
+            FxPreset {
+                name: "Standard (Init)",
+                hint: "Ausgewogener 3-Band Enhancer & moderate Stereo-Breite",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.enh_out_gain_db = 0.0;
+                    s.enh_solo = false;
+                    s.enh_spread = 40.0;
+                    s.enh_bass_gain = 26.0;
+                    s.enh_bass_freq = 22.0;
+                    s.enh_mid_gain = 18.0;
+                    s.enh_mid_q = 25.0;
+                    s.enh_hi_gain = 30.0;
+                    s.enh_hi_freq = 28.0;
+                },
+            },
+            FxPreset {
+                name: "Wide Keys & Pads",
+                hint: "Breites Stereofeld (Spread 80%) + luftige Höhen",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.enh_out_gain_db = 0.0;
+                    s.enh_solo = false;
+                    s.enh_spread = 80.0;
+                    s.enh_bass_gain = 16.0;
+                    s.enh_bass_freq = 20.0;
+                    s.enh_mid_gain = 20.0;
+                    s.enh_mid_q = 20.0;
+                    s.enh_hi_gain = 44.0;
+                    s.enh_hi_freq = 34.0;
+                },
+            },
+            FxPreset {
+                name: "Master Punch & Air",
+                hint: "Strammer Bass + glänzende Präsenz für Main LR",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.enh_out_gain_db = -0.5;
+                    s.enh_solo = false;
+                    s.enh_spread = 32.0;
+                    s.enh_bass_gain = 38.0;
+                    s.enh_bass_freq = 16.0;
+                    s.enh_mid_gain = 14.0;
+                    s.enh_mid_q = 28.0;
+                    s.enh_hi_gain = 36.0;
+                    s.enh_hi_freq = 32.0;
+                },
+            },
+        ],
+        FxType::GuitarAmp => &[
+            FxPreset {
+                name: "Standard (Init)",
+                hint: "Ausgewogener Crunch-Röhrenamp mit 4x12 Cabinet",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.amp_preamp = 6.5;
+                    s.amp_buzz = 4.5;
+                    s.amp_punch = 5.5;
+                    s.amp_crunch = 5.5;
+                    s.amp_drive = 5.0;
+                    s.amp_low = 5.0;
+                    s.amp_high = 5.0;
+                    s.amp_level = 5.0;
+                    s.amp_cabinet = true;
+                },
+            },
+            FxPreset {
+                name: "Marshall JMP-1",
+                hint: "Klassischer britischer Rack-Preamp Rock-Crunch",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.amp_preamp = 10.0;
+                    s.amp_buzz = 3.3;
+                    s.amp_punch = 3.0;
+                    s.amp_crunch = 4.3;
+                    s.amp_drive = 9.5;
+                    s.amp_low = 4.8;
+                    s.amp_high = 7.3;
+                    s.amp_level = 2.3;
+                    s.amp_cabinet = true;
+                },
+            },
+            FxPreset {
+                name: "Marshall High Gain",
+                hint: "Satter durchsetzungsstarker Rock/Lead-Marshall",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.amp_preamp = 10.0;
+                    s.amp_buzz = 2.5;
+                    s.amp_punch = 9.5;
+                    s.amp_crunch = 7.3;
+                    s.amp_drive = 9.5;
+                    s.amp_low = 6.8;
+                    s.amp_high = 6.0;
+                    s.amp_level = 3.0;
+                    s.amp_cabinet = true;
+                },
+            },
+            FxPreset {
+                name: "Marshall Clean",
+                hint: "Klarer, perlender Clean-Ton ohne Endstufen-Zerre",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.amp_preamp = 4.8;
+                    s.amp_buzz = 5.0;
+                    s.amp_punch = 5.0;
+                    s.amp_crunch = 10.0;
+                    s.amp_drive = 0.0;
+                    s.amp_low = 10.0;
+                    s.amp_high = 7.5;
+                    s.amp_level = 8.8;
+                    s.amp_cabinet = true;
+                },
+            },
+            FxPreset {
+                name: "Fender B.B. King",
+                hint: "Warmer, singender Blues-Breakup mit seidiger Spitze",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.amp_preamp = 7.0;
+                    s.amp_buzz = 5.0;
+                    s.amp_punch = 2.0;
+                    s.amp_crunch = 9.5;
+                    s.amp_drive = 9.5;
+                    s.amp_low = 0.8;
+                    s.amp_high = 2.5;
+                    s.amp_level = 6.0;
+                    s.amp_cabinet = true;
+                },
+            },
+            FxPreset {
+                name: "Fender Twin",
+                hint: "Legendärer gescoopter Fender-Twin Clean/Edge-of-Breakup",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.amp_preamp = 8.3;
+                    s.amp_buzz = 8.0;
+                    s.amp_punch = 0.0;
+                    s.amp_crunch = 9.3;
+                    s.amp_drive = 7.3;
+                    s.amp_low = 2.8;
+                    s.amp_high = 7.8;
+                    s.amp_level = 4.8;
+                    s.amp_cabinet = true;
+                },
+            },
+            FxPreset {
+                name: "Mesa Rectifier",
+                hint: "Massiver High-Gain Modern-Rock/Metal-Wall-of-Sound",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.amp_preamp = 10.0;
+                    s.amp_buzz = 10.0;
+                    s.amp_punch = 9.3;
+                    s.amp_crunch = 8.5;
+                    s.amp_drive = 8.5;
+                    s.amp_low = 9.5;
+                    s.amp_high = 9.0;
+                    s.amp_level = 3.5;
+                    s.amp_cabinet = true;
+                },
+            },
+            FxPreset {
+                name: "Vox AC30",
+                hint: "Britischer Class-A Chime & bissiger Mitten-Punch",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.amp_preamp = 9.8;
+                    s.amp_buzz = 1.8;
+                    s.amp_punch = 10.0;
+                    s.amp_crunch = 6.3;
+                    s.amp_drive = 8.5;
+                    s.amp_low = 6.3;
+                    s.amp_high = 8.0;
+                    s.amp_level = 2.3;
+                    s.amp_cabinet = true;
+                },
+            },
+        ],
+        FxType::SoundMaxer => &[
+            FxPreset {
+                name: "Standard (Init)",
+                hint: "Subtile BBE-Klarheit & leichtes Bass-Fundament (A+B)",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.fx_active_b = true;
+                    s.maxer_lo_a = 2.0;
+                    s.maxer_proc_a = 3.0;
+                    s.maxer_gain_a = 0.0;
+                    s.maxer_lo_b = 2.0;
+                    s.maxer_proc_b = 3.0;
+                    s.maxer_gain_b = 0.0;
+                },
+            },
+            FxPreset {
+                name: "Live Vocal Presence",
+                hint: "Klare Sprachverständlichkeit ohne harte EQ-Spitzen",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.fx_active_b = true;
+                    s.maxer_lo_a = 1.5;
+                    s.maxer_proc_a = 4.5;
+                    s.maxer_gain_a = 0.0;
+                    s.maxer_lo_b = 1.5;
+                    s.maxer_proc_b = 4.5;
+                    s.maxer_gain_b = 0.0;
+                },
+            },
+            FxPreset {
+                name: "Kick & Bass Punch",
+                hint: "Satter Tiefbass-Schub (Lo Contour) + definierter Attack",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.fx_active_b = true;
+                    s.maxer_lo_a = 5.5;
+                    s.maxer_proc_a = 3.5;
+                    s.maxer_gain_a = -1.0;
+                    s.maxer_lo_b = 5.5;
+                    s.maxer_proc_b = 3.5;
+                    s.maxer_gain_b = -1.0;
+                },
+            },
+            FxPreset {
+                name: "Master Mix Polish",
+                hint: "Feiner Hi-Fi-Glanz für Main LR oder Playback-Zuspieler",
+                apply: |s| {
+                    s.fx_active = true;
+                    s.fx_active_b = true;
+                    s.maxer_lo_a = 2.5;
+                    s.maxer_proc_a = 3.5;
+                    s.maxer_gain_a = 0.0;
+                    s.maxer_lo_b = 2.5;
+                    s.maxer_proc_b = 3.5;
+                    s.maxer_gain_b = 0.0;
+                },
+            },
+        ],
         FxType::TubeStage => &[
             FxPreset {
                 name: "Standard (Warmth)",
-                hint: "Sanfte Trioden-Wärme",
+                hint: "Sanfte Trioden-Wärme (Even/Odd ausgewogen)",
                 apply: |s| {
-                    s.dyn_extra = 0.35;
-                    s.mod_tone_hz = 5000.0;
-                    s.dyn_knee_or_bias = 0.58;
-                    s.dyn_output_db = 0.0;
-                    s.fx_mix = 0.80;
+                    s.tube_drive = 35.0;
+                    s.tube_even = 30.0;
+                    s.tube_odd = 25.0;
+                    s.tube_gain_db = 0.0;
+                    s.tube_lo_cut_hz = 20.0;
+                    s.tube_hi_cut_hz = 20000.0;
+                    s.tube_lo_gain_db = 0.0;
+                    s.tube_lo_freq_hz = 120.0;
+                    s.tube_hi_gain_db = 0.0;
+                    s.tube_hi_freq_hz = 4000.0;
                 },
             },
             FxPreset {
                 name: "DI Bass Grit",
                 hint: "Gibt direkt gespieltem E-Bass Amp-Knurren & Durchsetzung",
                 apply: |s| {
-                    s.dyn_extra = 0.60;
-                    s.mod_tone_hz = 3800.0;
-                    s.dyn_knee_or_bias = 0.65;
-                    s.dyn_output_db = -1.0;
-                    s.fx_mix = 0.85;
+                    s.tube_drive = 64.0;
+                    s.tube_even = 40.0;
+                    s.tube_odd = 56.0;
+                    s.tube_gain_db = -1.5;
+                    s.tube_lo_cut_hz = 45.0;
+                    s.tube_hi_cut_hz = 6500.0;
+                    s.tube_lo_gain_db = 2.5;
+                    s.tube_lo_freq_hz = 100.0;
+                    s.tube_hi_gain_db = 1.5;
+                    s.tube_hi_freq_hz = 2800.0;
                 },
             },
         ],
@@ -889,18 +1251,32 @@ pub fn presets_for_fx(fx_type: FxType) -> &'static [FxPreset] {
                 name: "Standard (Init)",
                 hint: "Dezente -1 Oktave bei vollem Direct-Signal",
                 apply: |s| {
-                    s.dyn_extra = 0.28;
-                    s.dyn_knee_or_bias = 0.05;
-                    s.fx_mix = 1.0;
+                    s.fx_active = true;
+                    s.fx_active_b = true;
+                    s.sub_dry_a = 100.0;
+                    s.sub_range_a = 0;
+                    s.sub_oct1_a = 30.0;
+                    s.sub_oct2_a = 10.0;
+                    s.sub_dry_b = 100.0;
+                    s.sub_range_b = 0;
+                    s.sub_oct1_b = 30.0;
+                    s.sub_oct2_b = 10.0;
                 },
             },
             FxPreset {
                 name: "Subwoofer Kick Boost",
                 hint: "Kräftiger Subbauch unterhalb einer dünnen Kick",
                 apply: |s| {
-                    s.dyn_extra = 0.42;
-                    s.dyn_knee_or_bias = 0.15;
-                    s.fx_mix = 1.0;
+                    s.fx_active = true;
+                    s.fx_active_b = true;
+                    s.sub_dry_a = 100.0;
+                    s.sub_range_a = 0;
+                    s.sub_oct1_a = 48.0;
+                    s.sub_oct2_a = 16.0;
+                    s.sub_dry_b = 100.0;
+                    s.sub_range_b = 0;
+                    s.sub_oct1_b = 48.0;
+                    s.sub_oct2_b = 16.0;
                 },
             },
         ],
