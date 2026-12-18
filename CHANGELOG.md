@@ -2,6 +2,17 @@
 
 Alle wesentlichen Änderungen an diesem Projekt werden gemäß [Semantic Versioning 2.0.0](https://semver.org/) und [Keep a Changelog](https://keepachangelog.com/) in dieser Datei dokumentiert.
 
+## [Unreleased]
+
+### Hinzugefügt
+- **Natives macOS CoreAudio-Backend (`x32-audio`)**: Echtzeit-Audioausgabe über `AudioToolbox.framework` (`DefaultOutput` AudioUnit) mit automatischer Hardware-Samplerate-Anpassung.
+- **Erweiterter X32-FX-Katalog (35 aktive Effekte + Bypass)**: `SoundMaxer` (BBE Sonic Maximizer), `StereoEnhancer` (3-Band + M/S Spread & Solo) und `GuitarAmp` (Tube Amp + Cabinet Simulation) ergänzt.
+- **15 maßgeschneiderte skeuomorphe 19"-Hardware-Faceplates (`fx_faceplates.rs` & `fx_hw_widgets.rs`)**:
+  - **Reverbs**: *Vintage Reverb / Hallgerät (EMT 250)* (4 vertikale Hebel, rote Layer-1- & grüne Layer-2-LEDs, `VINTAGE`- & `Front/Rear`-Taster, HUD-Wertanzeige) und *Vintage Room (Quantec QRS)* (12 rote 7-Segment-LED-Displays, zentraler Silber-Encoder mit Pixel-Akkumulator, `FREEZE`, Stereo-`INPUTS`/`OUTPUTS`-LED-Meter).
+  - **Dynamics**: *Ultimo Comp (1176LN)*, *Leisure Comp (LA-2A)*, *Fair Comp (670)*, *Stereo Combinator* (5-Band-Multiband mit `SBC`, `12/48 dB`, `X-Over`, 14 Ratios, Band-Lock/`SOLO` & 5-farbiger GR-Meterbank) und *Precision Limiter* (6 vertikale Hardware-Fader, `STEREO LINK`, `AUTO GAIN`, duale 18-Segment-GR-Meter).
+  - **EQ & Enhancer**: *XTEC-EQ1 (Pultec EQP-1A)* (Chicken-Head-Stufenschalter `LO FREQ`/`HI FREQ`/`ATT SEL`, `IN`-Kippschalter, `TRANSF`), *XTEC-EQ5 (MEQ-5)*, *Wave Designer (Dual A/B)*, *Sound Maxer (Dual A/B)*, *Stereo Enhancer*, *Guitar Amp*, *Dual Tube Stage / Overdrive* (Layer 1 & 2 inkl. Even/Odd-Harmonics & Bass/Treble-Shelf) und *Sub Octaver (Dual A/B mit RANGE-Schiebeschalter)*.
+- **DSP- & Test-Ausbau (`x32-dsp`)**: Hardware-getreue DSP-Implementierungen für alle neuen Parameter (u. a. Quantec-Freeze & ER-L/R-Delays, EMT-250-Front/Rear & Lo/Hi-Multiply, Combinator-SBC & Band-Lock/Solo, Precision-Limiter-Squeeze/Auto-Gain/Unlinked-Stereo, Dual-Mono-Wave-Designer & Sub-Octaver) samt neuen Integrationstests (30 Workspace-Tests).
+
 ## [0.1.0] - 2026-12-08
 
 ### Hinzugefügt

@@ -17,7 +17,7 @@ X32-Emulator/
     │       ├── lib.rs          # ConsoleState, ConsoleCommand, SelectedStrip, Unit-Tests
     │       ├── channel.rs      # X32 Fader-Taper, InputChannel (32), AuxChannel (8), FxReturn (4), EQ/Gate/Dyn (inkl. 0-40 dB Soft-Knee-Transfer)
     │       ├── bus.rs          # MixBus (16), MatrixBus (6), MainBus (LR + M/C), DcaGroup (8), MuteGroup (6)
-    │       ├── fx.rs           # FxRack (8 Slots), FxCategory, 33 FxType-Varianten (32 FX + Bypass), ISO_31_BANDS_HZ
+    │       ├── fx.rs           # FxRack (8 Slots), FxCategory, 36 FxType-Varianten (35 FX + Bypass) inkl. Hardware-FX-Parametern, ISO_31_BANDS_HZ
     │       ├── routing.rs      # InputBlockSource, OutputBlockSource, XlrOutBlockSource, Out 1-16, P16, AES50, Monitor/Osc
     │       ├── patchbay.rs     # JackId, Cable, CableKind, MicType, PatchbayState, ListenPoint
     │       ├── scene.rs        # Scene, RecallSafes, ShowFile (JSON), ChannelPreset, initialize_console()
@@ -28,7 +28,7 @@ X32-Emulator/
     │       ├── lib.rs          # Re-Exports & DSP-Signalfluss-/Null-/EQ-/Dynamics-/FX-Integrationstests
     │       ├── biquad.rs       # RBJ Biquad + Sidechain-Key-Filter (LC6/12, HC6/12, BP Q1..10) + magnitude_db_at()
     │       ├── dynamics.rs     # GateProcessor (Gate/Exp/Ducker + Hold) & CompressorProcessor (0-40 dB Soft Knee, LOG/LIN, Auto-Gain)
-    │       ├── fx_dsp.rs       # 32 X32-Effektalgorithmen (Reverbs, Delays+Chamber, Rotary/MoodFilter, 1176/LA-2A/670/Combinator, GEQ/TruEQ/XTEC, Enhancer)
+    │       ├── fx_dsp.rs       # 35 X32-Effektalgorithmen (EMT 250, Quantec QRS, Delays+Chamber, Rotary/MoodFilter, 1176/LA-2A/670/Combinator+SBC/Precision Limiter, GEQ/TruEQ/XTEC, Wave Designer/Sound Maxer/Enhancer/Guitar Amp/Tube Stage/Sub Octaver)
     │       ├── rta.rs          # 2048-Punkt Hann-FFT 31-Band ISO Real-Time Analyzer (rustfft)
     │       └── engine.rs       # DspEngine (128-Sample-Blöcke, Patchbay/+48V, Routing, Channel/Bus/FX/PA/Solo)
     ├── x32-audio/              # Multitrack-Decoder, Transport & Audio-Backend
@@ -59,8 +59,10 @@ X32-Emulator/
             └── views/
                 ├── mod.rs
                 ├── console.rs    # 4-Zonen X32 Compact Hardware-Oberfläche (Monitor/USB-Bar, grüne/amber Layer, CLR SOLO, SCENES UNDO/GO, anpassbare ASSIGN 1-8 + Tap Tempo, 2x3 Mute Groups)
-                ├── fx_help.rs    # Ausführliche deutsche FX-Guides (FxGuide für Browser) & Hover-Erklärungen für alle 32 FX, Regler & 31 GEQ-Bänder
-                ├── fx_presets.rs # Werkspresets (Standard/Init + Live-Mixing-Presets) für alle 32 FX-Effekte & Bypass
+                ├── fx_faceplates.rs # 15 maßgeschneiderte skeuomorphe 19"-Hardware-Faceplates (LA-2A, 1176, Fair 670, Combinator, Precision Limiter, EMT 250, Quantec Room, XTEC-EQ1/5, Wave Designer, Sound Maxer, Enhancer, Guitar Amp, Tube Stage, Sub Octaver)
+                ├── fx_hw_widgets.rs # Wiederverwendbare 3D-Hardware-Widgets (Bakelite/Dot/Tick-Knobs, Chicken-Head-Schalter, Kippschalter, Vertikalfader, 3-Pos-Schiebeschalter, 7-Segment-Displays, Silber-Encoder, VU-Meter, Rack-Griffe/Schrauben)
+                ├── fx_help.rs    # Ausführliche deutsche FX-Guides (FxGuide für Browser) & Hover-Erklärungen für alle 35 FX, Regler & 31 GEQ-Bänder
+                ├── fx_presets.rs # Werkspresets (Standard/Init + Live-Mixing-Presets) für alle 35 FX-Effekte & Bypass
                 ├── fx_rack.rs    # Skeuomorphe 19"-Effects-Rack-Ansicht (2x4 Rack, Such-Browser, Presets, 1-reihiger 31-Band GEQ/TruEQ, Live-Visualisierer, duplikationsfreie Bottom-Encoder)
                 ├── tft_screen.rs # X32 Firmware 4.x 7" TFT-Display (permanente L/R+M/C Meter-Bridge, Uhr/Statusbar, Signal-Flow-Home + Busses-Stack, 240pt EQ + RTA, duplikationsfreie Plain-Encoder)
                 ├── patchbay.rs   # Exakt ausgerichtetes Raster-Patchbay + Kompakte Patch-Matrix ohne Überlauf
