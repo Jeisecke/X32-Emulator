@@ -1,0 +1,233 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-macos:
+    name: macOS (${{ matrix.arch }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            arch: arm64
+          - target: x86_64-apple-darwin
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust installieren
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-${{ matrix.arch }}
+
+      - name: Version ermitteln
+        id: version
+        shell: bash
+        run: echo "version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n1)" >> "$GITHUB_OUTPUT"
+
+      - name: Release bauen
+        run: cargo build --release --locked -p x32-app --target ${{ matrix.target }}
+
+      - name: .app-Bundle erstellen
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          APP_DIR="dist/Behringer X32 Emulator.app"
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+          cp "target/${TARGET}/release/x32-app" "$APP_DIR/Contents/MacOS/x32-app"
+          cat > "$APP_DIR/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>X32 Emulator</string>
+            <key>CFBundleDisplayName</key><string>Behringer X32 Compact Emulator</string>
+            <key>CFBundleIdentifier</key><string>com.x32emulator.app</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleExecutable</key><string>x32-app</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+          </dict>
+          </plist>
+          EOF
+          codesign --force --deep --sign - "$APP_DIR"
+          ditto -c -k --keepParent "$APP_DIR" "dist/x32-emulator-${VERSION}-macos-${ARCH}.zip"
+
+      - name: Artefakt hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  build-windows:
+    name: Windows (x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust installieren
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-x86_64
+
+      - name: Version ermitteln
+        id: version
+        shell: bash
+        run: echo "version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n1)" >> "$GITHUB_OUTPUT"
+
+      - name: Release bauen
+        run: cargo build --release --locked -p x32-app
+
+      - name: ZIP erstellen
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/x32-app.exe dist/x32-emulator.exe
+          Copy-Item README.md dist/README.md
+          Compress-Archive -Path dist/x32-emulator.exe, dist/README.md -DestinationPath "dist/x32-emulator-${env:VERSION}-windows-x86_64.zip"
+          Remove-Item dist/x32-emulator.exe, dist/README.md
+
+      - name: Artefakt hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: dist/*.zip
+          if-no-files-found: error
+
+  build-linux:
+    name: Linux (x86_64)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Systemabhaengigkeiten installieren
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config liblzma-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+
+      - name: Rust installieren
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-x86_64
+
+      - name: Version ermitteln
+        id: version
+        run: echo "version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n1)" >> "$GITHUB_OUTPUT"
+
+      - name: Release bauen
+        run: cargo build --release --locked -p x32-app
+
+      - name: Pack-Tools installieren
+        run: |
+          cargo install --locked cargo-deb
+          cargo install --locked cargo-generate-rpm
+
+      - name: .deb-Paket bauen
+        run: |
+          mkdir -p dist
+          cargo deb --no-build -p x32-app
+          cp target/debian/*.deb dist/
+
+      - name: .rpm-Paket bauen
+        run: |
+          cargo generate-rpm -p x32-app
+          cp target/generate-rpm/*.rpm dist/
+
+      - name: Linux-Tarball bauen
+        run: |
+          stage="$(mktemp -d)"
+          cp target/release/x32-app "$stage/x32-emulator"
+          cp crates/x32-app/packaging/x32-emulator.desktop "$stage/"
+          cp README.md "$stage/"
+          tar -C "$stage" -czf "dist/x32-emulator-${{ steps.version.outputs.version }}-linux-x86_64.tar.gz" .
+
+      - name: Arch-Linux-Paket (.pkg.tar.zst) bauen
+        run: |
+          rm -rf build/arch
+          mkdir -p build/arch
+          cp target/release/x32-app build/arch/x32-app
+          cp crates/x32-app/packaging/x32-emulator.desktop build/arch/x32-emulator.desktop
+          cat > build/arch/PKGBUILD <<EOF
+          pkgname=x32-emulator
+          pkgver=${{ steps.version.outputs.version }}
+          pkgrel=1
+          pkgdesc="Behringer X32 Compact Emulator - native desktop mixing console emulator"
+          arch=('x86_64')
+          url="https://github.com/${GITHUB_REPOSITORY}"
+          license=('MIT')
+          depends=('glibc' 'libpulse' 'libxkbcommon' 'libX11' 'libxcursor' 'libXi' 'libXrandr' 'wayland' 'mesa')
+          source=()
+          package() {
+            install -Dm755 "\$startdir/x32-app" "\$pkgdir/usr/bin/x32-emulator"
+            install -Dm644 "\$startdir/x32-emulator.desktop" "\$pkgdir/usr/share/applications/x32-emulator.desktop"
+          }
+          EOF
+          docker run --rm -v "$PWD/build/arch:/pkg" archlinux:base-devel bash -euo pipefail -c '
+            pacman -Sy --noconfirm --needed zstd >/dev/null
+            useradd -m builder
+            chown -R builder:builder /pkg
+            su builder -c "cd /pkg && makepkg --nodeps --noconfirm"
+          '
+          cp build/arch/*.pkg.tar.zst dist/
+
+      - name: Artefakte hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-macos, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Artefakte herunterladen
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Release veroeffentlichen
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Behringer X32 Compact Emulator
+Comment=Native Behringer X32 Compact digital mixing console emulator
+Exec=x32-emulator
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=x32;mixer;audio;emulator;
