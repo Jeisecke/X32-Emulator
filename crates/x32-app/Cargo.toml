@@ -2,6 +2,9 @@
 name = "x32-app"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+description = "Behringer X32 Compact Emulator - native desktop mixing console emulator"
+repository = "https://github.com/jeisecke/X32-Emulator"
 
 [dependencies]
 x32-core = { path = "../x32-core" }
@@ -15,3 +18,34 @@ serde_json.workspace = true
 crossbeam-channel.workspace = true
 log.workspace = true
 env_logger.workspace = true
+
+[package.metadata.deb]
+name = "x32-emulator"
+maintainer = "X32 Emulator Contributors <x32-emulator@users.noreply.github.com>"
+copyright = "2026, X32 Emulator Contributors"
+section = "sound"
+priority = "optional"
+depends = "$auto, libpulse0"
+recommends = "pipewire-pulse | pulseaudio"
+extended-description = """\
+Ein nativer Desktop-Emulator fuer das Behringer X32 Compact Digitalmischpult \
+mit vollstaendiger Hardware-Oberflaeche, interner X32-Software, \
+Echtzeit-48-kHz-DSP-Engine, virtuellem Kabel-Patchbay, Multitrack-Player \
+(WAV/MP3/FLAC) und interaktivem Lernmodus."""
+assets = [
+    ["target/release/x32-app", "usr/bin/x32-emulator", "755"],
+    ["packaging/x32-emulator.desktop", "usr/share/applications/x32-emulator.desktop", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "x32-emulator"
+summary = "Behringer X32 Compact Emulator"
+license = "MIT"
+url = "https://github.com/jeisecke/X32-Emulator"
+assets = [
+    { source = "target/release/x32-app", dest = "/usr/bin/x32-emulator", mode = "755" },
+    { source = "packaging/x32-emulator.desktop", dest = "/usr/share/applications/x32-emulator.desktop", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+pulseaudio-libs = "*"
