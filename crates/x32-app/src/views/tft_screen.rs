@@ -2,15 +2,21 @@ use egui::{
     Align2, Color32, ComboBox, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     UiBuilder, Vec2,
 };
+use x32_audio::UsbRecorder;
 use x32_core::{
-    fader_to_db, AuxInRemap, ChannelPreset, ConsoleState, DetMode, DynMode, DynamicsConfig,
-    EnvMode, EqBand, EqMode, FxCategory, GateConfig, GateMode, InputBlockSource, InputChannel,
-    KeyFilterType, KeySource, MeterSnapshot, OscillatorType, OutputAssignment, OutputBlockSource,
-    OutputSource, OutputTap, ParametricEq, Scene, ScribbleColor, ScribbleStrip, SelectedStrip,
-    SendTapPoint, SoloMode, XlrOutBlockSource, ISO_31_BANDS_HZ,
+    fader_to_db, AuxChannel, AuxInRemap, BusPreConfigPreset, ChannelPreset, ChannelSource,
+    ConsoleState, DetMode, DynMode, DynamicsConfig, EnvMode, EqBand, EqMode, FxCategory, FxSlot,
+    GateConfig, GateMode, InputBlockSource, InputChannel, InsertSide, KeyFilterType, KeySource,
+    MatrixBus, MeterSnapshot, MixBus, OscillatorType, OutputAssignment, OutputBlockSource,
+    OutputSource, OutputTap, ParametricEq, RoutingConfig, Scene, ScribbleColor, ScribbleIcon,
+    ScribbleStrip, SelectedStrip, SendTapPoint, SoloMode, XlrOutBlockSource, ISO_31_BANDS_HZ,
 };
 use x32_dsp::{biquad::Biquad, SAMPLE_RATE};
 
+use crate::views::tft_extra::{
+    render_assign_page, render_chan_safes_tab, render_dca_groups_setup, render_monitor_page,
+    render_param_safes_tab, render_recorder_page, AssignSubTab, MonitorSubTab, RecorderSubTab,
+};
 use crate::widgets::{
     discrete_knob_hardware_plain, led_button, level_meter_vertical, rotary_knob_hardware_plain,
     tft_main_meter_bridge, x32_compact_bar, x32_dial, x32_mini_fader, LedColor,
@@ -26,10 +32,13 @@ pub enum TftMainPage {
     Effects,
     MuteGrp,
     Scenes,
+    Monitor,
+    Assign,
+    Recorder,
 }
 
 impl TftMainPage {
-    pub const ALL: [(Self, &'static str); 8] = [
+    pub const ALL: [(Self, &'static str); 11] = [
         (Self::Home, "HOME"),
         (Self::Meters, "METERS"),
         (Self::Routing, "ROUTING"),
@@ -38,6 +47,9 @@ impl TftMainPage {
         (Self::Effects, "EFFECTS"),
         (Self::MuteGrp, "MUTE GRP"),
         (Self::Scenes, "SCENES"),
+        (Self::Monitor, "MONITOR"),
+        (Self::Assign, "ASSIGN"),
+        (Self::Recorder, "USB REC"),
     ];
 }
 
@@ -114,36 +126,72 @@ pub enum SetupSubTab {
     Config,
     Scribble,
     Preamps,
+    DcaGroups,
 }
 
 impl SetupSubTab {
-    pub const ALL: [(Self, &'static str); 4] = [
+    pub const ALL: [(Self, &'static str); 5] = [
         (Self::Global, "global"),
         (Self::Config, "config"),
         (Self::Scribble, "scribble"),
         (Self::Preamps, "preamps"),
+        (Self::DcaGroups, "dca grp"),
     ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScenesSubTab {
     Scenes,
-    Safes,
+    ParamSafe,
+    ChanSafe,
 }
 
 impl ScenesSubTab {
-    pub const ALL: [(Self, &'static str); 2] = [(Self::Scenes, "scenes"), (Self::Safes, "safes")];
+    pub const ALL: [(Self, &'static str); 3] = [
+        (Self::Scenes, "scenes"),
+        (Self::ParamSafe, "param safe"),
+        (Self::ChanSafe, "chan safe"),
+    ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibrarySubTab {
     Channel,
     Effects,
+    Routing,
 }
 
 impl LibrarySubTab {
-    pub const ALL: [(Self, &'static str); 2] =
-        [(Self::Channel, "channel"), (Self::Effects, "effects")];
+    pub const ALL: [(Self, &'static str); 3] = [
+        (Self::Channel, "channel"),
+        (Self::Effects, "effects"),
+        (Self::Routing, "routing"),
+    ];
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct UtilityCopyScope {
+    pub preamp: bool,
+    pub config: bool,
+    pub gate: bool,
+    pub dyn_proc: bool,
+    pub eq: bool,
+    pub sends: bool,
+    pub fader_pan: bool,
+}
+
+impl Default for UtilityCopyScope {
+    fn default() -> Self {
+        Self {
+            preamp: true,
+            config: true,
+            gate: true,
+            dyn_proc: true,
+            eq: true,
+            sends: false,
+            fader_pan: false,
+        }
+    }
 }
 
 pub struct TftUiState {
@@ -154,6 +202,9 @@ pub struct TftUiState {
     pub setup_tab: SetupSubTab,
     pub scenes_tab: ScenesSubTab,
     pub library_tab: LibrarySubTab,
+    pub monitor_tab: MonitorSubTab,
+    pub assign_tab: AssignSubTab,
+    pub recorder_tab: RecorderSubTab,
     pub active_eq_band: usize,
     /// `0` = Aus, `1` = Balken, `2` = Spektrum-Kurve
     pub eq_rta_mode: u8,
@@ -164,6 +215,9 @@ pub struct TftUiState {
     pub fx_search_query: String,
     pub fx_category_filter: Option<FxCategory>,
     pub geq_selected_band: usize,
+    pub geq_on_faders_slot: Option<usize>,
+    pub geq_on_faders_ch_b: bool,
+    pub geq_on_faders_bank: usize,
     pub fx_preset_idx: [usize; 8],
     pub sends_encoder_bank: usize,
     pub scene_name_buf: String,
@@ -181,6 +235,18 @@ pub struct TftUiState {
     pub lib_scope_eq: bool,
     pub lib_scope_sends: bool,
     pub confirm_init_console: bool,
+    pub scenes_undo_snapshot: Option<Box<ConsoleState>>,
+    pub routing_presets: Vec<(String, RoutingConfig)>,
+    pub routing_preset_name_buf: String,
+    pub user_fx_presets: Vec<(String, FxSlot)>,
+    pub fx_preset_name_buf: String,
+    pub rta_peak_hold: [f32; 31],
+    pub rta_peak_hold_on: bool,
+    pub utility_scope: UtilityCopyScope,
+    pub clipboard_bus: Option<MixBus>,
+    pub clipboard_mtx: Option<MatrixBus>,
+    pub clipboard_aux: Option<AuxChannel>,
+    pub last_rec_toast: Option<String>,
 }
 
 impl Default for TftUiState {
@@ -193,6 +259,9 @@ impl Default for TftUiState {
             setup_tab: SetupSubTab::Global,
             scenes_tab: ScenesSubTab::Scenes,
             library_tab: LibrarySubTab::Channel,
+            monitor_tab: MonitorSubTab::Monitor,
+            assign_tab: AssignSubTab::Home,
+            recorder_tab: RecorderSubTab::Home,
             active_eq_band: 0,
             eq_rta_mode: 1,
             active_fx_slot: 0,
@@ -202,6 +271,9 @@ impl Default for TftUiState {
             fx_search_query: String::new(),
             fx_category_filter: None,
             geq_selected_band: 17, // 1 kHz center band
+            geq_on_faders_slot: None,
+            geq_on_faders_ch_b: false,
+            geq_on_faders_bank: 0,
             fx_preset_idx: [0; 8],
             sends_encoder_bank: 0,
             scene_name_buf: "Live Set 1".to_string(),
@@ -219,6 +291,18 @@ impl Default for TftUiState {
             lib_scope_eq: true,
             lib_scope_sends: false,
             confirm_init_console: false,
+            scenes_undo_snapshot: None,
+            routing_presets: Vec::new(),
+            routing_preset_name_buf: "Live Routing".to_string(),
+            user_fx_presets: Vec::new(),
+            fx_preset_name_buf: "FX Preset".to_string(),
+            rta_peak_hold: [-90.0_f32; 31],
+            rta_peak_hold_on: true,
+            utility_scope: UtilityCopyScope::default(),
+            clipboard_bus: None,
+            clipboard_mtx: None,
+            clipboard_aux: None,
+            last_rec_toast: None,
         }
     }
 }
@@ -263,6 +347,9 @@ impl TftUiState {
                 self.edit_mute_group =
                     (self.edit_mute_group as isize + delta).rem_euclid(6) as usize;
             }
+            TftMainPage::Monitor => step(&MonitorSubTab::ALL, &mut self.monitor_tab, delta),
+            TftMainPage::Assign => step(&AssignSubTab::ALL, &mut self.assign_tab, delta),
+            TftMainPage::Recorder => step(&RecorderSubTab::ALL, &mut self.recorder_tab, delta),
         }
     }
 }
@@ -274,6 +361,7 @@ pub fn render_tft_section(
     meters: &MeterSnapshot,
     tft: &mut TftUiState,
     scenes: &mut Vec<Scene>,
+    usb_recorder: &UsbRecorder,
     tft_rect: Rect,
 ) -> bool {
     let mut changed = false;
@@ -373,6 +461,8 @@ pub fn render_tft_section(
                             &mut tft.fx_search_query,
                             &mut tft.fx_category_filter,
                             &mut tft.geq_selected_band,
+                            &mut tft.geq_on_faders_slot,
+                            &mut tft.geq_on_faders_ch_b,
                             &mut tft.fx_preset_idx,
                             iw - 6.0_f32,
                         );
@@ -382,6 +472,22 @@ pub fn render_tft_section(
                     }
                     TftMainPage::Scenes => {
                         changed |= render_scenes_page(ui, console, tft, scenes, iw - 6.0_f32);
+                    }
+                    TftMainPage::Monitor => {
+                        changed |= render_monitor_page(ui, console, tft.monitor_tab, iw - 6.0_f32);
+                    }
+                    TftMainPage::Assign => {
+                        changed |= render_assign_page(ui, console, tft.assign_tab, iw - 6.0_f32);
+                    }
+                    TftMainPage::Recorder => {
+                        changed |= render_recorder_page(
+                            ui,
+                            console,
+                            usb_recorder,
+                            tft.recorder_tab,
+                            &mut tft.last_rec_toast,
+                            iw - 6.0_f32,
+                        );
                     }
                 }
             });
@@ -426,12 +532,13 @@ pub fn render_tft_section(
             );
             let page_ctrl_h = 18.0_f32;
             let util_h = 19.0_f32;
-            let btn_h = ((nav_rect.height() - 68.0_f32 - page_ctrl_h - util_h) / 8.0_f32)
-                .clamp(15.0_f32, 24.0_f32);
+            let btn_h = ((nav_rect.height() - 64.0_f32 - page_ctrl_h - util_h) / TftMainPage::ALL.len() as f32)
+                .clamp(12.5_f32, 20.0_f32);
             for (page, label) in TftMainPage::ALL {
                 let led_col = match page {
                     TftMainPage::Home => LedColor::Green,
-                    TftMainPage::MuteGrp => LedColor::Red,
+                    TftMainPage::MuteGrp | TftMainPage::Recorder => LedColor::Red,
+                    TftMainPage::Monitor | TftMainPage::Assign => LedColor::Cyan,
                     _ => LedColor::Amber,
                 };
                 if led_button(
@@ -757,6 +864,21 @@ fn render_tft_folder_tabs(ui: &mut Ui, tft: &mut TftUiState, width: f32) {
             TftMainPage::MuteGrp => {
                 draw_folder_tab(ui, "mute groups", true, || {});
             }
+            TftMainPage::Monitor => {
+                for (tab, label) in MonitorSubTab::ALL {
+                    draw_folder_tab(ui, label, tft.monitor_tab == tab, || tft.monitor_tab = tab);
+                }
+            }
+            TftMainPage::Assign => {
+                for (tab, label) in AssignSubTab::ALL {
+                    draw_folder_tab(ui, label, tft.assign_tab == tab, || tft.assign_tab = tab);
+                }
+            }
+            TftMainPage::Recorder => {
+                for (tab, label) in RecorderSubTab::ALL {
+                    draw_folder_tab(ui, label, tft.recorder_tab == tab, || tft.recorder_tab = tab);
+                }
+            }
         }
     });
     // Characteristic X32 cyan base line directly under folder tabs
@@ -810,90 +932,313 @@ fn render_home_page(
             changed |= render_eq_graph_with_rta(ui, console, meters, tft, avail_w, avail_h);
         }
         HomeSubTab::Config => {
-            if let SelectedStrip::Input(idx) = console.selected {
-                let ch = &mut console.channels[idx];
-                ui.horizontal_wrapped(|ui| {
-                    changed |= x32_dial(
-                        ui,
-                        "GAIN",
-                        &mut ch.preamp.gain_db,
-                        -12.0,
-                        60.0,
-                        0.0,
-                        "dB",
-                        Color32::from_rgb(245, 175, 45),
-                        38.0,
-                        false,
-                        false,
-                    )
-                    .changed();
-                    changed |= x32_dial(
-                        ui,
-                        "LOW CUT",
-                        &mut ch.preamp.low_cut_freq,
-                        20.0,
-                        400.0,
-                        80.0,
-                        "Hz",
-                        Color32::from_rgb(80, 185, 250),
-                        38.0,
-                        true,
-                        false,
-                    )
-                    .changed();
-                    changed |= x32_dial(
-                        ui,
-                        "DELAY",
-                        &mut ch.preamp.delay_ms,
-                        0.0,
-                        500.0,
-                        0.0,
-                        "ms",
-                        Color32::from_rgb(80, 215, 140),
-                        38.0,
-                        false,
-                        false,
-                    )
-                    .changed();
-                });
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    if ui.selectable_label(ch.preamp.phantom_48v, "+48V").clicked() {
-                        ch.preamp.phantom_48v = !ch.preamp.phantom_48v;
-                        changed = true;
-                    }
-                    if ui.selectable_label(ch.preamp.phase_invert, "Ø Phase").clicked() {
-                        ch.preamp.phase_invert = !ch.preamp.phase_invert;
-                        changed = true;
-                    }
-                    if ui.selectable_label(ch.preamp.low_cut_on, "LC ON").clicked() {
-                        ch.preamp.low_cut_on = !ch.preamp.low_cut_on;
-                        changed = true;
-                    }
-                    if ui.selectable_label(ch.preamp.delay_on, "DLY ON").clicked() {
-                        ch.preamp.delay_on = !ch.preamp.delay_on;
-                        changed = true;
-                    }
-                });
-                ui.add_space(2.0);
-                ui.horizontal_wrapped(|ui| {
-                    if ui.selectable_label(ch.insert.on, "INSERT ON").clicked() {
-                        ch.insert.on = !ch.insert.on;
-                        changed = true;
-                    }
-                    ui.label(RichText::new("Slot:").size(9.5));
-                    for slot_i in 4..8 {
-                        if ui
-                            .selectable_label(ch.insert.fx_slot == slot_i, format!("FX{}", slot_i + 1))
-                            .clicked()
-                        {
-                            ch.insert.fx_slot = slot_i;
+            let selected_strip = console.selected;
+            match selected_strip {
+                SelectedStrip::Input(idx) => {
+                    let pair_idx = idx / 2;
+                    let linked = console.channels[idx].stereo_link;
+                    let conflict = if console.channels[idx].insert.on {
+                        console.insert_conflicts(
+                            console.channels[idx].insert.fx_slot,
+                            console.channels[idx].insert.side,
+                            selected_strip,
+                        )
+                    } else {
+                        None
+                    };
+                    let ch = &mut console.channels[idx];
+                    ui.horizontal_wrapped(|ui| {
+                        changed |= x32_dial(
+                            ui,
+                            "GAIN",
+                            &mut ch.preamp.gain_db,
+                            -12.0_f32,
+                            60.0_f32,
+                            0.0_f32,
+                            "dB",
+                            Color32::from_rgb(245, 175, 45),
+                            38.0_f32,
+                            false,
+                            false,
+                        )
+                        .changed();
+                        changed |= x32_dial(
+                            ui,
+                            "LOW CUT",
+                            &mut ch.preamp.low_cut_freq,
+                            20.0_f32,
+                            400.0_f32,
+                            80.0_f32,
+                            "Hz",
+                            Color32::from_rgb(80, 185, 250),
+                            38.0_f32,
+                            true,
+                            false,
+                        )
+                        .changed();
+                        changed |= x32_dial(
+                            ui,
+                            "DELAY",
+                            &mut ch.preamp.delay_ms,
+                            0.0_f32,
+                            500.0_f32,
+                            0.0_f32,
+                            "ms",
+                            Color32::from_rgb(80, 215, 140),
+                            38.0_f32,
+                            false,
+                            false,
+                        )
+                        .changed();
+                        let d_m = ch.preamp.delay_ms * 0.3432_f32;
+                        let d_ft = d_m * 3.28084_f32;
+                        ui.label(
+                            RichText::new(format!("{d_m:.1} m\n{d_ft:.1} ft"))
+                                .monospace()
+                                .size(8.5_f32)
+                                .color(Color32::from_rgb(145, 215, 175)),
+                        );
+                    });
+                    ui.add_space(3.0_f32);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.selectable_label(ch.preamp.phantom_48v, "+48V").clicked() {
+                            ch.preamp.phantom_48v = !ch.preamp.phantom_48v;
                             changed = true;
                         }
-                    }
-                });
-            } else {
-                ui.label("Wähle einen Input-Kanal (Ch 1-32) für Preamp / Config.");
+                        if ui.selectable_label(ch.preamp.phase_invert, "Ø Phase").clicked() {
+                            ch.preamp.phase_invert = !ch.preamp.phase_invert;
+                            changed = true;
+                        }
+                        if ui.selectable_label(ch.preamp.low_cut_on, "LC ON").clicked() {
+                            ch.preamp.low_cut_on = !ch.preamp.low_cut_on;
+                            changed = true;
+                        }
+                        if ui.selectable_label(ch.preamp.delay_on, "DLY ON").clicked() {
+                            ch.preamp.delay_on = !ch.preamp.delay_on;
+                            changed = true;
+                        }
+                        ui.separator();
+                        ui.label(RichText::new("Source:").size(9.0_f32));
+                        ComboBox::from_id_salt(("ch_src_override", idx))
+                            .width(96.0_f32)
+                            .selected_text(ch.source_override.label())
+                            .show_ui(ui, |ui| {
+                                for opt in ChannelSource::common_options() {
+                                    if ui
+                                        .selectable_value(&mut ch.source_override, opt, opt.label())
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.selectable_label(ch.insert.on, "INS ON").clicked() {
+                            ch.insert.on = !ch.insert.on;
+                            changed = true;
+                        }
+                        if ui
+                            .selectable_label(ch.insert.post_eq, if ch.insert.post_eq { "POST" } else { "PRE" })
+                            .clicked()
+                        {
+                            ch.insert.post_eq = !ch.insert.post_eq;
+                            changed = true;
+                        }
+                        for side in InsertSide::ALL {
+                            if ui.selectable_label(ch.insert.side == side, side.label()).clicked() {
+                                ch.insert.side = side;
+                                changed = true;
+                            }
+                        }
+                        for slot_i in 0..8 {
+                            if ui
+                                .selectable_label(ch.insert.fx_slot == slot_i, format!("F{}", slot_i + 1))
+                                .clicked()
+                            {
+                                ch.insert.fx_slot = slot_i;
+                                changed = true;
+                            }
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .selectable_label(linked, format!("LINK Ch {:02}/{:02}", pair_idx * 2 + 1, pair_idx * 2 + 2))
+                            .clicked()
+                        {
+                            console.set_channel_pair_link(pair_idx, !linked);
+                            changed = true;
+                        }
+                        if let Some(c_lbl) = conflict {
+                            ui.label(
+                                RichText::new(format!("⚠ Konflikt: {c_lbl}"))
+                                    .size(9.0_f32)
+                                    .color(Color32::from_rgb(245, 110, 80)),
+                            );
+                        }
+                    });
+                }
+                SelectedStrip::Aux(idx) => {
+                    let aux = &mut console.aux_channels[idx];
+                    ui.horizontal_wrapped(|ui| {
+                        changed |= x32_compact_bar(
+                            ui,
+                            "Trim",
+                            &mut aux.trim_db,
+                            -12.0_f32,
+                            12.0_f32,
+                            0.0_f32,
+                            "dB",
+                            Color32::from_rgb(80, 185, 250),
+                            true,
+                            110.0_f32,
+                        )
+                        .changed();
+                        ui.label("Source:");
+                        ComboBox::from_id_salt(("aux_src_override", idx))
+                            .width(105.0_f32)
+                            .selected_text(aux.source_override.label())
+                            .show_ui(ui, |ui| {
+                                for opt in ChannelSource::common_options() {
+                                    if ui
+                                        .selectable_value(&mut aux.source_override, opt, opt.label())
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    });
+                }
+                SelectedStrip::MixBus(idx) => {
+                    let pair_idx = idx / 2;
+                    let linked = console.mix_buses[idx].stereo_link;
+                    let conflict = if console.mix_buses[idx].insert.on {
+                        console.insert_conflicts(
+                            console.mix_buses[idx].insert.fx_slot,
+                            console.mix_buses[idx].insert.side,
+                            selected_strip,
+                        )
+                    } else {
+                        None
+                    };
+                    let bus = &mut console.mix_buses[idx];
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.selectable_label(bus.insert.on, "INS ON").clicked() {
+                            bus.insert.on = !bus.insert.on;
+                            changed = true;
+                        }
+                        if ui
+                            .selectable_label(bus.insert.post_eq, if bus.insert.post_eq { "POST" } else { "PRE" })
+                            .clicked()
+                        {
+                            bus.insert.post_eq = !bus.insert.post_eq;
+                            changed = true;
+                        }
+                        for side in InsertSide::ALL {
+                            if ui.selectable_label(bus.insert.side == side, side.label()).clicked() {
+                                bus.insert.side = side;
+                                changed = true;
+                            }
+                        }
+                        for slot_i in 0..8 {
+                            if ui
+                                .selectable_label(bus.insert.fx_slot == slot_i, format!("F{}", slot_i + 1))
+                                .clicked()
+                            {
+                                bus.insert.fx_slot = slot_i;
+                                changed = true;
+                            }
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .selectable_label(linked, format!("LINK Bus {:02}/{:02}", pair_idx * 2 + 1, pair_idx * 2 + 2))
+                            .clicked()
+                        {
+                            console.set_bus_pair_link(pair_idx, !linked);
+                            changed = true;
+                        }
+                        if let Some(c_lbl) = conflict {
+                            ui.label(
+                                RichText::new(format!("⚠ Konflikt: {c_lbl}"))
+                                    .size(9.0_f32)
+                                    .color(Color32::from_rgb(245, 110, 80)),
+                            );
+                        }
+                    });
+                }
+                SelectedStrip::Matrix(idx) => {
+                    let mtx = &mut console.matrices[idx];
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.selectable_label(mtx.insert.on, "INS ON").clicked() {
+                            mtx.insert.on = !mtx.insert.on;
+                            changed = true;
+                        }
+                        if ui
+                            .selectable_label(mtx.insert.post_eq, if mtx.insert.post_eq { "POST" } else { "PRE" })
+                            .clicked()
+                        {
+                            mtx.insert.post_eq = !mtx.insert.post_eq;
+                            changed = true;
+                        }
+                        for side in InsertSide::ALL {
+                            if ui.selectable_label(mtx.insert.side == side, side.label()).clicked() {
+                                mtx.insert.side = side;
+                                changed = true;
+                            }
+                        }
+                        for slot_i in 0..8 {
+                            if ui
+                                .selectable_label(mtx.insert.fx_slot == slot_i, format!("F{}", slot_i + 1))
+                                .clicked()
+                            {
+                                mtx.insert.fx_slot = slot_i;
+                                changed = true;
+                            }
+                        }
+                    });
+                }
+                SelectedStrip::MainLr | SelectedStrip::MainMc => {
+                    let is_mc = selected_strip == SelectedStrip::MainMc;
+                    let ins = if is_mc {
+                        &mut console.main_bus.mc_insert
+                    } else {
+                        &mut console.main_bus.lr_insert
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(if is_mc { "Main M/C Insert:" } else { "Main LR Insert:" });
+                        if ui.selectable_label(ins.on, "INS ON").clicked() {
+                            ins.on = !ins.on;
+                            changed = true;
+                        }
+                        if ui
+                            .selectable_label(ins.post_eq, if ins.post_eq { "POST" } else { "PRE" })
+                            .clicked()
+                        {
+                            ins.post_eq = !ins.post_eq;
+                            changed = true;
+                        }
+                        for side in InsertSide::ALL {
+                            if ui.selectable_label(ins.side == side, side.label()).clicked() {
+                                ins.side = side;
+                                changed = true;
+                            }
+                        }
+                        for slot_i in 0..8 {
+                            if ui
+                                .selectable_label(ins.fx_slot == slot_i, format!("F{}", slot_i + 1))
+                                .clicked()
+                            {
+                                ins.fx_slot = slot_i;
+                                changed = true;
+                            }
+                        }
+                    });
+                }
+                _ => {
+                    ui.label("Config / Insert für gewählten Strip nicht verfügbar.");
+                }
             }
         }
         HomeSubTab::Gate => {
@@ -1038,51 +1383,94 @@ fn render_home_page(
             }
         }
         HomeSubTab::Main => {
-            if let SelectedStrip::Input(idx) = console.selected {
-                let ch = &mut console.channels[idx];
-                ui.horizontal_wrapped(|ui| {
-                    ui.vertical(|ui| {
-                        if ui.selectable_label(ch.main_st, "Stereo Main LR").clicked() {
-                            ch.main_st = !ch.main_st;
+            match console.selected {
+                SelectedStrip::Input(idx) => {
+                    let ch = &mut console.channels[idx];
+                    ui.horizontal_wrapped(|ui| {
+                        ui.vertical(|ui| {
+                            if ui.selectable_label(ch.main_st, if console.lcr_pan_mode { "LCR Main Bus" } else { "Stereo Main LR" }).clicked() {
+                                ch.main_st = !ch.main_st;
+                                changed = true;
+                            }
+                            changed |= x32_dial(
+                                ui,
+                                if console.lcr_pan_mode { "LCR PAN" } else { "PAN" },
+                                &mut ch.pan,
+                                -1.0_f32,
+                                1.0_f32,
+                                0.0_f32,
+                                "Pan",
+                                Color32::from_rgb(80, 185, 250),
+                                42.0_f32,
+                                false,
+                                true,
+                            )
+                            .changed();
+                        });
+                        ui.add_space(12.0_f32);
+                        ui.vertical(|ui| {
+                            if ui.selectable_label(ch.main_mono, "Mono / Center").clicked() {
+                                ch.main_mono = !ch.main_mono;
+                                changed = true;
+                            }
+                            changed |= x32_dial(
+                                ui,
+                                "M/C LVL",
+                                &mut ch.mono_level,
+                                0.0_f32,
+                                1.0_f32,
+                                0.75_f32,
+                                "dB_fader",
+                                Color32::from_rgb(80, 215, 140),
+                                42.0_f32,
+                                false,
+                                false,
+                            )
+                            .changed();
+                        });
+                    });
+                }
+                SelectedStrip::Aux(idx) => {
+                    let aux = &mut console.aux_channels[idx];
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.selectable_label(aux.main_st, "Main LR").clicked() {
+                            aux.main_st = !aux.main_st;
                             changed = true;
                         }
-                        changed |= x32_dial(
-                            ui,
-                            "PAN",
-                            &mut ch.pan,
-                            -1.0,
-                            1.0,
-                            0.0,
-                            "Pan",
-                            Color32::from_rgb(80, 185, 250),
-                            42.0,
-                            false,
-                            true,
-                        )
-                        .changed();
-                    });
-                    ui.add_space(12.0);
-                    ui.vertical(|ui| {
-                        if ui.selectable_label(ch.main_mono, "Mono / Center").clicked() {
-                            ch.main_mono = !ch.main_mono;
+                        if ui.selectable_label(aux.main_mono, "Main M/C").clicked() {
+                            aux.main_mono = !aux.main_mono;
                             changed = true;
                         }
-                        changed |= x32_dial(
-                            ui,
-                            "M/C LVL",
-                            &mut ch.mono_level,
-                            0.0,
-                            1.0,
-                            0.75,
-                            "dB_fader",
-                            Color32::from_rgb(80, 215, 140),
-                            42.0,
-                            false,
-                            false,
-                        )
-                        .changed();
+                        changed |= x32_dial(ui, "PAN", &mut aux.pan, -1.0_f32, 1.0_f32, 0.0_f32, "Pan", Color32::from_rgb(80, 185, 250), 40.0_f32, false, true).changed();
                     });
-                });
+                }
+                SelectedStrip::MixBus(idx) => {
+                    let bus = &mut console.mix_buses[idx];
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.selectable_label(bus.main_st, "Main LR").clicked() {
+                            bus.main_st = !bus.main_st;
+                            changed = true;
+                        }
+                        if ui.selectable_label(bus.main_mono, "Main M/C").clicked() {
+                            bus.main_mono = !bus.main_mono;
+                            changed = true;
+                        }
+                        changed |= x32_dial(ui, "PAN", &mut bus.pan, -1.0_f32, 1.0_f32, 0.0_f32, "Pan", Color32::from_rgb(80, 185, 250), 40.0_f32, false, true).changed();
+                    });
+                }
+                SelectedStrip::FxReturn(idx) => {
+                    let rtn = &mut console.fx_returns[idx];
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.selectable_label(rtn.main_st, "Main LR").clicked() {
+                            rtn.main_st = !rtn.main_st;
+                            changed = true;
+                        }
+                        changed |= x32_dial(ui, "PAN", &mut rtn.pan, -1.0_f32, 1.0_f32, 0.0_f32, "Pan", Color32::from_rgb(80, 185, 250), 40.0_f32, false, true).changed();
+                    });
+                }
+                _ => {
+                    ui.label("Main-Bus-Zuweisung für gewählten Strip nicht aktiv.");
+                }
             }
         }
     }
@@ -1927,9 +2315,9 @@ fn render_home_overview(
                             Color32::from_rgb(30, 44, 68)
                         })
                         .min_size(Vec2::new(34.0_f32, 15.0_f32));
-                        if ui.add(safe_btn).on_hover_text("Recall Safes öffnen (SCENES -> safes)").clicked() {
+                        if ui.add(safe_btn).on_hover_text("Recall Safes öffnen (SCENES -> param safe)").clicked() {
                             tft.page = TftMainPage::Scenes;
-                            tft.scenes_tab = ScenesSubTab::Safes;
+                            tft.scenes_tab = ScenesSubTab::ParamSafe;
                         }
 
                         ui.label(RichText::new("DCA").size(8.0_f32).color(Color32::from_rgb(160, 178, 200)));
@@ -2788,101 +3176,157 @@ fn render_eq_graph_with_rta(
 
 fn render_meters_page(
     ui: &mut Ui,
-    _console: &ConsoleState,
+    console: &ConsoleState,
     meters: &MeterSnapshot,
-    tft: &TftUiState,
+    tft: &mut TftUiState,
     avail_w: f32,
 ) {
     match tft.meters_tab {
         MetersSubTab::Channel => {
-            ui.label(RichText::new("Input Channels 1 - 16").size(10.0));
-            ui.horizontal(|ui| {
-                let mw = ((avail_w - 50.0) / 16.0).clamp(7.0, 14.0);
-                for i in 0..16 {
-                    ui.vertical(|ui| {
-                        level_meter_vertical(ui, meters.ch_post_db[i], mw, 80.0);
-                        ui.label(RichText::new(format!("{:02}", i + 1)).size(8.0));
-                    });
-                }
-            });
+            let mw = ((avail_w - 50.0_f32) / 16.0_f32).clamp(6.0_f32, 13.0_f32);
+            for bank in 0..2 {
+                let start = bank * 16;
+                ui.label(RichText::new(format!("Input Channels {:02} - {:02} (Pre/Post + GR)", start + 1, start + 16)).size(9.0_f32));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0_f32;
+                    for offset in 0..16 {
+                        let i = start + offset;
+                        ui.vertical(|ui| {
+                            level_meter_vertical(ui, meters.ch_post_db[i], mw, 48.0_f32);
+                            let gr = meters.ch_comp_gr_db[i] + meters.ch_gate_gr_db[i];
+                            let col = if gr > 0.5_f32 {
+                                Color32::from_rgb(245, 120, 45)
+                            } else {
+                                Color32::from_rgb(165, 180, 200)
+                            };
+                            ui.label(RichText::new(format!("{:02}", i + 1)).monospace().size(7.5_f32).color(col));
+                        });
+                    }
+                });
+            }
         }
         MetersSubTab::MixBus => {
-            ui.label(RichText::new("Mix Bus 1 - 16 & Matrix 1 - 6").size(10.0));
+            ui.label(RichText::new("Mix Bus 1 - 16 & Matrix 1 - 6").size(10.0_f32));
             ui.horizontal_wrapped(|ui| {
                 for b in 0..16 {
                     ui.vertical(|ui| {
-                        level_meter_vertical(ui, meters.bus_db[b], 10.0, 76.0);
-                        ui.label(RichText::new(format!("B{}", b + 1)).size(8.0));
+                        level_meter_vertical(ui, meters.bus_db[b], 10.0_f32, 76.0_f32);
+                        ui.label(RichText::new(format!("B{}", b + 1)).size(8.0_f32));
                     });
                 }
                 ui.separator();
                 for m in 0..6 {
                     ui.vertical(|ui| {
-                        level_meter_vertical(ui, meters.matrix_db[m], 10.0, 76.0);
-                        ui.label(RichText::new(format!("M{}", m + 1)).size(8.0));
+                        level_meter_vertical(ui, meters.matrix_db[m], 10.0_f32, 76.0_f32);
+                        let col = if meters.matrix_comp_gr_db[m] > 0.5_f32 {
+                            Color32::from_rgb(245, 130, 50)
+                        } else {
+                            Color32::from_rgb(180, 195, 215)
+                        };
+                        ui.label(RichText::new(format!("M{}", m + 1)).size(8.0_f32).color(col));
                     });
                 }
             });
         }
         MetersSubTab::AuxFx => {
-            ui.label(RichText::new("Aux 1-8 & FX Returns 1-4").size(10.0));
+            ui.label(RichText::new("Aux 1-8 & FX Returns 1-4").size(10.0_f32));
             ui.horizontal_wrapped(|ui| {
                 for a in 0..8 {
                     ui.vertical(|ui| {
-                        level_meter_vertical(ui, meters.aux_db[a], 11.0, 76.0);
-                        ui.label(RichText::new(format!("A{}", a + 1)).size(8.0));
+                        level_meter_vertical(ui, meters.aux_db[a], 11.0_f32, 76.0_f32);
+                        ui.label(RichText::new(format!("A{}", a + 1)).size(8.0_f32));
                     });
                 }
                 ui.separator();
                 for f in 0..4 {
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
-                            level_meter_vertical(ui, meters.fx_rtn_db[f][0], 9.0, 76.0);
-                            level_meter_vertical(ui, meters.fx_rtn_db[f][1], 9.0, 76.0);
+                            level_meter_vertical(ui, meters.fx_rtn_db[f][0], 9.0_f32, 76.0_f32);
+                            level_meter_vertical(ui, meters.fx_rtn_db[f][1], 9.0_f32, 76.0_f32);
                         });
-                        ui.label(RichText::new(format!("FX{}", f + 1)).size(8.0));
+                        ui.label(RichText::new(format!("FX{}", f + 1)).size(8.0_f32));
                     });
                 }
             });
         }
         MetersSubTab::InOut => {
-            ui.label(RichText::new("Main LR, PA & Stage Wedges 1 - 4").size(10.0));
+            ui.label(RichText::new("Out 1–16, Aux Out 1–6, Main LR/MC, PA & Wedges").size(9.0_f32));
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0_f32;
+                for i in 0..16 {
+                    ui.vertical(|ui| {
+                        level_meter_vertical(ui, meters.out16_db[i], 8.5_f32, 46.0_f32);
+                        ui.label(RichText::new(format!("O{:02}", i + 1)).monospace().size(7.0_f32));
+                    });
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0_f32;
+                for i in 0..6 {
+                    ui.vertical(|ui| {
+                        level_meter_vertical(ui, meters.aux_out_db[i], 9.0_f32, 46.0_f32);
+                        ui.label(RichText::new(format!("AX{}", i + 1)).monospace().size(7.0_f32));
+                    });
+                }
+                ui.separator();
                 for (lbl, db) in [
-                    ("MainL", meters.main_lr_db[0]),
-                    ("MainR", meters.main_lr_db[1]),
-                    ("PA L", meters.main_pa_db[0]),
-                    ("PA R", meters.main_pa_db[1]),
-                    ("Wdg1", meters.wedge_db[0]),
-                    ("Wdg2", meters.wedge_db[1]),
-                    ("Wdg3", meters.wedge_db[2]),
-                    ("Wdg4", meters.wedge_db[3]),
+                    ("L", meters.main_lr_db[0]),
+                    ("R", meters.main_lr_db[1]),
+                    ("M/C", meters.main_mc_db),
+                    ("PAL", meters.main_pa_db[0]),
+                    ("PAR", meters.main_pa_db[1]),
+                    ("W1", meters.wedge_db[0]),
+                    ("W2", meters.wedge_db[1]),
+                    ("W3", meters.wedge_db[2]),
+                    ("W4", meters.wedge_db[3]),
                 ] {
                     ui.vertical(|ui| {
-                        level_meter_vertical(ui, db, 12.0, 76.0);
-                        ui.label(RichText::new(lbl).size(8.0));
+                        level_meter_vertical(ui, db, 9.5_f32, 46.0_f32);
+                        ui.label(RichText::new(lbl).monospace().size(7.0_f32));
                     });
                 }
             });
         }
         MetersSubTab::Rta => {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, 118.0), Sense::hover());
-            let p = ui.painter_at(rect);
-            p.rect_filled(rect, 3.0, Color32::from_rgb(8, 15, 26));
-            let bw = (rect.width() - 10.0) / 31.0;
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Source: {:?} {}", console.selected, if tft.rta_peak_hold_on { "| Peak Hold AN" } else { "" })).size(8.5_f32).color(Color32::from_rgb(160, 200, 230)));
+                ui.checkbox(&mut tft.rta_peak_hold_on, "Peak Hold");
+                if ui.small_button("Reset Peaks").clicked() {
+                    tft.rta_peak_hold = [-90.0_f32; 31];
+                }
+            });
             for i in 0..31 {
-                let norm = ((meters.rta_bins_db[i] + 75.0) / 75.0).clamp(0.0, 1.0);
-                let bh = norm * (rect.height() - 10.0);
+                if meters.rta_bins_db[i] > tft.rta_peak_hold[i] {
+                    tft.rta_peak_hold[i] = meters.rta_bins_db[i];
+                } else {
+                    tft.rta_peak_hold[i] = (tft.rta_peak_hold[i] - 0.15_f32).max(meters.rta_bins_db[i]);
+                }
+            }
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, 108.0_f32), Sense::hover());
+            let p = ui.painter_at(rect);
+            p.rect_filled(rect, 3.0_f32, Color32::from_rgb(8, 15, 26));
+            let bw = (rect.width() - 10.0_f32) / 31.0_f32;
+            for i in 0..31 {
+                let norm = ((meters.rta_bins_db[i] + 75.0_f32) / 75.0_f32).clamp(0.0_f32, 1.0_f32);
+                let bh = norm * (rect.height() - 10.0_f32);
                 let bar = Rect::from_min_max(
-                    Pos2::new(rect.left() + 5.0 + i as f32 * bw + 1.0, rect.bottom() - 5.0 - bh),
-                    Pos2::new(rect.left() + 5.0 + (i + 1) as f32 * bw - 1.0, rect.bottom() - 5.0),
+                    Pos2::new(rect.left() + 5.0_f32 + i as f32 * bw + 1.0_f32, rect.bottom() - 5.0_f32 - bh),
+                    Pos2::new(rect.left() + 5.0_f32 + (i + 1) as f32 * bw - 1.0_f32, rect.bottom() - 5.0_f32),
                 );
-                let col = if norm > 0.82 {
+                let col = if norm > 0.82_f32 {
                     Color32::from_rgb(240, 75, 65)
                 } else {
                     Color32::from_rgb(55, 205, 230)
                 };
-                p.rect_filled(bar, 1.0, col);
+                p.rect_filled(bar, 1.0_f32, col);
+                if tft.rta_peak_hold_on {
+                    let pn = ((tft.rta_peak_hold[i] + 75.0_f32) / 75.0_f32).clamp(0.0_f32, 1.0_f32);
+                    let py = rect.bottom() - 5.0_f32 - pn * (rect.height() - 10.0_f32);
+                    p.line_segment(
+                        [Pos2::new(bar.left(), py), Pos2::new(bar.right(), py)],
+                        Stroke::new(1.5_f32, Color32::from_rgb(255, 215, 70)),
+                    );
+                }
             }
         }
     }
@@ -3127,50 +3571,100 @@ fn render_utility_overlay(
     tft: &mut TftUiState,
     _avail_w: f32,
 ) -> bool {
-    render_recessed_block(ui, "UTILITY — KONTEXT & WORKFLOW", |ui| {
+    render_recessed_block(ui, "UTILITY — KONTEXT & SELECTIVE COPY/PASTE", |ui| {
         let mut changed = false;
+        let sc = &mut tft.utility_scope;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Scope:").size(8.5_f32).color(Color32::GRAY));
+            ui.checkbox(&mut sc.preamp, "Pre");
+            ui.checkbox(&mut sc.config, "Cfg");
+            ui.checkbox(&mut sc.gate, "Gate");
+            ui.checkbox(&mut sc.dyn_proc, "Dyn");
+            ui.checkbox(&mut sc.eq, "EQ");
+            ui.checkbox(&mut sc.sends, "Sends");
+            ui.checkbox(&mut sc.fader_pan, "Fdr/Pan");
+        });
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(5.0_f32, 4.0_f32);
-            if let SelectedStrip::Input(idx) = console.selected {
-                if ui.button("Copy Channel").clicked() {
-                    tft.clipboard_channel = Some(console.channels[idx].clone());
-                }
-                let can_paste = tft.clipboard_channel.is_some();
-                if ui
-                    .add_enabled(can_paste, egui::Button::new("Paste Channel"))
-                    .clicked()
-                {
-                    if let Some(ref src) = tft.clipboard_channel {
-                        let dst = &mut console.channels[idx];
-                        let saved_idx = dst.index;
-                        let saved_sends = dst.sends.clone();
-                        let saved_fader = dst.fader;
-                        *dst = src.clone();
-                        dst.index = saved_idx;
-                        dst.sends = saved_sends;
-                        dst.fader = saved_fader;
+            match console.selected {
+                SelectedStrip::Input(idx) => {
+                    if ui.button("Copy Ch").clicked() {
+                        tft.clipboard_channel = Some(console.channels[idx].clone());
+                    }
+                    let can_paste = tft.clipboard_channel.is_some();
+                    if ui.add_enabled(can_paste, egui::Button::new("Paste Ch")).clicked() {
+                        if let Some(ref src) = tft.clipboard_channel {
+                            let dst = &mut console.channels[idx];
+                            if sc.preamp { dst.preamp = src.preamp.clone(); }
+                            if sc.config { dst.scribble = src.scribble.clone(); dst.source_override = src.source_override; }
+                            if sc.gate { dst.gate = src.gate.clone(); }
+                            if sc.dyn_proc { dst.dynamics = src.dynamics.clone(); }
+                            if sc.eq { dst.eq = src.eq.clone(); }
+                            if sc.sends { dst.sends = src.sends.clone(); }
+                            if sc.fader_pan { dst.fader = src.fader; dst.pan = src.pan; dst.mute = src.mute; }
+                            changed = true;
+                        }
+                    }
+                    if ui.button("Reset Gate & Dyn").clicked() {
+                        console.channels[idx].gate = GateConfig::default();
+                        console.channels[idx].dynamics = DynamicsConfig::default();
+                        changed = true;
+                    }
+                    if ui.button("Reset Ch").clicked() {
+                        let sends = console.channels[idx].sends.clone();
+                        console.channels[idx] = InputChannel::new(idx);
+                        console.channels[idx].sends = sends;
                         changed = true;
                     }
                 }
-                if ui.button("Reset Gate & Dyn").clicked() {
-                    console.channels[idx].gate = GateConfig::default();
-                    console.channels[idx].dynamics = DynamicsConfig::default();
-                    changed = true;
+                SelectedStrip::MixBus(idx) => {
+                    if ui.button("Copy Bus").clicked() {
+                        tft.clipboard_bus = Some(console.mix_buses[idx].clone());
+                    }
+                    let can_paste = tft.clipboard_bus.is_some();
+                    if ui.add_enabled(can_paste, egui::Button::new("Paste Bus")).clicked() {
+                        if let Some(ref src) = tft.clipboard_bus {
+                            let dst = &mut console.mix_buses[idx];
+                            if sc.config { dst.scribble = src.scribble.clone(); }
+                            if sc.dyn_proc { dst.dynamics = src.dynamics.clone(); }
+                            if sc.eq { dst.eq = src.eq.clone(); }
+                            if sc.fader_pan { dst.fader = src.fader; dst.pan = src.pan; dst.mute = src.mute; }
+                            changed = true;
+                        }
+                    }
                 }
-                if ui.button("Reset Channel").clicked() {
-                    let sends = console.channels[idx].sends.clone();
-                    console.channels[idx] = InputChannel::new(idx);
-                    console.channels[idx].sends = sends;
-                    changed = true;
+                SelectedStrip::Matrix(idx) => {
+                    if ui.button("Copy Mtx").clicked() {
+                        tft.clipboard_mtx = Some(console.matrices[idx].clone());
+                    }
+                    let can_paste = tft.clipboard_mtx.is_some();
+                    if ui.add_enabled(can_paste, egui::Button::new("Paste Mtx")).clicked() {
+                        if let Some(ref src) = tft.clipboard_mtx {
+                            let dst = &mut console.matrices[idx];
+                            if sc.dyn_proc { dst.dynamics = src.dynamics.clone(); }
+                            if sc.eq { dst.eq = src.eq.clone(); }
+                            if sc.fader_pan { dst.fader = src.fader; dst.mute = src.mute; }
+                            changed = true;
+                        }
+                    }
                 }
-            } else {
-                ui.label(
-                    RichText::new("Copy/Paste für Input-Kanäle verfügbar.")
-                        .size(9.5_f32)
-                        .color(Color32::GRAY),
-                );
+                SelectedStrip::Aux(idx) => {
+                    if ui.button("Copy Aux").clicked() {
+                        tft.clipboard_aux = Some(console.aux_channels[idx].clone());
+                    }
+                    let can_paste = tft.clipboard_aux.is_some();
+                    if ui.add_enabled(can_paste, egui::Button::new("Paste Aux")).clicked() {
+                        if let Some(ref src) = tft.clipboard_aux {
+                            let dst = &mut console.aux_channels[idx];
+                            if sc.eq { dst.eq = src.eq.clone(); }
+                            if sc.sends { dst.sends = src.sends.clone(); }
+                            if sc.fader_pan { dst.fader = src.fader; dst.pan = src.pan; dst.mute = src.mute; }
+                            changed = true;
+                        }
+                    }
+                }
+                _ => {}
             }
-
             if ui.button("Reset EQ (Flat)").clicked() {
                 set_eq_on(console, false);
                 for b in 0..6 {
@@ -3223,12 +3717,34 @@ fn render_setup_page(
                             tft.confirm_init_console = false;
                         }
                     }
+                    ui.separator();
+                    chg |= ui
+                        .checkbox(&mut console.lcr_pan_mode, "LCR Pan Mode (statt LR+M)")
+                        .changed();
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Stereo Link Prefs:").size(9.0_f32).color(Color32::GRAY));
+                    chg |= ui.checkbox(&mut console.stereo_link_prefs.preamp_ha, "HA").changed();
+                    chg |= ui.checkbox(&mut console.stereo_link_prefs.delay, "Delay").changed();
+                    chg |= ui.checkbox(&mut console.stereo_link_prefs.eq, "EQ").changed();
+                    chg |= ui.checkbox(&mut console.stereo_link_prefs.dynamics, "Dyn").changed();
+                    chg |= ui.checkbox(&mut console.stereo_link_prefs.fader_mute, "Fader/Mute").changed();
                 });
                 chg
             });
             ui.add_space(4.0_f32);
-            changed |= render_recessed_block(ui, "MIX BUS PAAR-KONFIGURATION (TAP & STEREO-LINK)", |ui| {
+            changed |= render_recessed_block(ui, "BUS PRE-CONFIG PRESETS & PAAR-KONFIGURATION", |ui| {
                 let mut chg = false;
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Preset:").size(9.0_f32).color(Color32::from_rgb(170, 205, 240)));
+                    for preset in BusPreConfigPreset::ALL {
+                        if ui.small_button(preset.label()).clicked() {
+                            console.apply_bus_pre_config(preset);
+                            chg = true;
+                        }
+                    }
+                });
+                ui.separator();
                 for pair in 0..8 {
                     let b0 = pair * 2;
                     let b1 = b0 + 1;
@@ -3387,6 +3903,19 @@ fn render_setup_page(
                     });
                     ui.add_space(4.0_f32);
                     ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Icon:").size(9.0_f32).color(Color32::GRAY));
+                        for ic in ScribbleIcon::ALL {
+                            if ui
+                                .selectable_label(scrib.icon == ic, RichText::new(ic.label()).size(8.0_f32))
+                                .clicked()
+                            {
+                                scrib.icon = ic;
+                                chg = true;
+                            }
+                        }
+                    });
+                    ui.add_space(4.0_f32);
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("Vorlagen:").size(9.0_f32).color(Color32::GRAY));
                         for preset_name in [
                             "Kick", "Snare", "HiHat", "Tom 1", "OH L", "OH R", "Bass", "Gtr",
@@ -3470,6 +3999,9 @@ fn render_setup_page(
                     });
                 chg
             });
+        }
+        SetupSubTab::DcaGroups => {
+            changed |= render_dca_groups_setup(ui, console, avail_w);
         }
     }
     changed
@@ -3616,7 +4148,28 @@ fn render_library_page(
             });
         }
         LibrarySubTab::Effects => {
-            render_recessed_block(ui, "EFFECTS PRESET-SCHNELLZUGRIFF (FX 1-8)", |ui| {
+            changed |= render_recessed_block(ui, "EFFECTS PRESET-SCHNELLZUGRIFF & USER-PRESETS", |ui| {
+                let mut chg = false;
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut tft.fx_preset_name_buf).desired_width(120.0_f32));
+                    if ui.small_button(format!("Save FX{}", tft.active_fx_slot + 1)).clicked() {
+                        let name = tft.fx_preset_name_buf.trim().to_string();
+                        if !name.is_empty() {
+                            tft.user_fx_presets.push((name, console.fx_rack.slots[tft.active_fx_slot].clone()));
+                        }
+                    }
+                });
+                if !tft.user_fx_presets.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for (name, preset) in &tft.user_fx_presets {
+                            if ui.small_button(format!("Load: {name}")).clicked() {
+                                console.fx_rack.slots[tft.active_fx_slot] = preset.clone();
+                                chg = true;
+                            }
+                        }
+                    });
+                }
+                ui.separator();
                 for slot in 0..8 {
                     let fx_type = console.fx_rack.slots[slot].fx_type;
                     ui.horizontal(|ui| {
@@ -3632,7 +4185,37 @@ fn render_library_page(
                         }
                     });
                 }
-                false
+                chg
+            });
+        }
+        LibrarySubTab::Routing => {
+            changed |= render_recessed_block(ui, "ROUTING PRESETS SPEICHERN / LADEN", |ui| {
+                let mut chg = false;
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut tft.routing_preset_name_buf).desired_width(140.0_f32));
+                    if ui.button("Save Routing").clicked() {
+                        let name = if tft.routing_preset_name_buf.trim().is_empty() {
+                            format!("Routing {}", tft.routing_presets.len() + 1)
+                        } else {
+                            tft.routing_preset_name_buf.trim().to_string()
+                        };
+                        tft.routing_presets.push((name, console.routing.clone()));
+                    }
+                });
+                ui.separator();
+                if tft.routing_presets.is_empty() {
+                    ui.label(RichText::new("Noch keine Routing-Presets gespeichert.").size(9.0_f32).color(Color32::GRAY));
+                }
+                for (name, cfg) in &tft.routing_presets {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(name).strong().size(9.5_f32));
+                        if ui.small_button("Laden").clicked() {
+                            console.routing = cfg.clone();
+                            chg = true;
+                        }
+                    });
+                }
+                chg
             });
         }
     }
@@ -3749,6 +4332,7 @@ fn render_scenes_page(
                         scenes.push(Scene {
                             name: tft.scene_name_buf.clone(),
                             notes: tft.scene_note_buf.clone(),
+                            skip: false,
                             state: Box::new(console.clone()),
                         });
                         tft.active_scene_idx = Some(scenes.len() - 1);
@@ -3758,6 +4342,15 @@ fn render_scenes_page(
                             scenes[cur].name = tft.scene_name_buf.clone();
                             scenes[cur].notes = tft.scene_note_buf.clone();
                             scenes[cur].state = Box::new(console.clone());
+                        }
+                    }
+                    if ui
+                        .add_enabled(tft.scenes_undo_snapshot.is_some(), egui::Button::new("UNDO"))
+                        .clicked()
+                    {
+                        if let Some(prev) = tft.scenes_undo_snapshot.take() {
+                            *console = *prev;
+                            chg = true;
                         }
                     }
                 });
@@ -3771,11 +4364,13 @@ fn render_scenes_page(
                 }
                 let mut recall_idx = None;
                 let mut delete_idx = None;
-                for (idx, sc) in scenes.iter().enumerate() {
+                for (idx, sc) in scenes.iter_mut().enumerate() {
                     let is_active = tft.active_scene_idx == Some(idx);
                     ui.horizontal(|ui| {
                         let title = format!("{:02}: {}", idx + 1, sc.name);
-                        let lbl_col = if is_active {
+                        let lbl_col = if sc.skip {
+                            Color32::from_rgb(130, 138, 150)
+                        } else if is_active {
                             Color32::from_rgb(245, 195, 55)
                         } else {
                             Color32::from_rgb(220, 230, 242)
@@ -3784,6 +4379,7 @@ fn render_scenes_page(
                         if !sc.notes.is_empty() {
                             ui.label(RichText::new(format!("({})", sc.notes)).size(9.0_f32).color(Color32::GRAY));
                         }
+                        ui.checkbox(&mut sc.skip, "Skip");
                         if ui.small_button("LOAD (GO)").clicked() {
                             recall_idx = Some(idx);
                         }
@@ -3793,6 +4389,7 @@ fn render_scenes_page(
                     });
                 }
                 if let Some(i) = recall_idx {
+                    tft.scenes_undo_snapshot = Some(Box::new(console.clone()));
                     let safes = console.recall_safes;
                     scenes[i].recall_into(console, &safes);
                     tft.active_scene_idx = Some(i);
@@ -3811,30 +4408,11 @@ fn render_scenes_page(
                 chg
             });
         }
-        ScenesSubTab::Safes => {
-            changed |= render_recessed_block(
-                ui,
-                "RECALL SAFES (VOR SZENEN-RECALL SCHÜTZEN)",
-                |ui| {
-                    let mut chg = false;
-                    ui.label(
-                        RichText::new("Aktivierte Bereiche bleiben beim Laden einer Szene unverändert:")
-                            .size(9.5_f32)
-                            .color(Color32::from_rgb(175, 205, 235)),
-                    );
-                    ui.add_space(4.0_f32);
-                    ui.horizontal_wrapped(|ui| {
-                        chg |= ui.checkbox(&mut console.recall_safes.routing, "Routing / Patch").changed();
-                        chg |= ui.checkbox(&mut console.recall_safes.main_lr, "Main LR & M/C").changed();
-                        chg |= ui.checkbox(&mut console.recall_safes.fx_rack, "FX Rack 1-8").changed();
-                        chg |= ui.checkbox(&mut console.recall_safes.monitor, "Monitor / Solo / Osc").changed();
-                        chg |= ui.checkbox(&mut console.recall_safes.bus_masters, "MixBus 1-16 Masters").changed();
-                        chg |= ui.checkbox(&mut console.recall_safes.dcas, "DCA 1-8").changed();
-                        chg |= ui.checkbox(&mut console.recall_safes.mute_groups, "Mute Groups 1-6").changed();
-                    });
-                    chg
-                },
-            );
+        ScenesSubTab::ParamSafe => {
+            changed |= render_param_safes_tab(ui, console);
+        }
+        ScenesSubTab::ChanSafe => {
+            changed |= render_chan_safes_tab(ui, console);
         }
     }
     changed

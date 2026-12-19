@@ -100,7 +100,25 @@ fn theme_for_fx(fx_type: FxType) -> RackTheme {
             subtitle: "80S DRUM GATE ENGINE",
             light_face: false,
         },
-        FxType::StereoDelay | FxType::ThreeTapDelay | FxType::ModulationDelay | FxType::DelayChamber => RackTheme {
+        FxType::ReverseReverb => RackTheme {
+            chassis_bg: Color32::from_rgb(40, 22, 34),
+            chassis_top: Color32::from_rgb(76, 40, 58),
+            ear_bg: Color32::from_rgb(18, 12, 16),
+            accent: Color32::from_rgb(255, 145, 70),
+            text_primary: Color32::from_rgb(255, 240, 232),
+            text_muted: Color32::from_rgb(210, 165, 150),
+            nameplate: "REVERSE REVERB",
+            subtitle: "480L REVERSE ENVELOPE",
+            light_face: false,
+        },
+        FxType::StereoDelay
+        | FxType::ThreeTapDelay
+        | FxType::ModulationDelay
+        | FxType::DelayChamber
+        | FxType::ChorusChamber
+        | FxType::FlangerChamber
+        | FxType::DelayChorus
+        | FxType::DelayFlanger => RackTheme {
             chassis_bg: Color32::from_rgb(20, 28, 30),
             chassis_top: Color32::from_rgb(34, 48, 52),
             ear_bg: Color32::from_rgb(14, 18, 20),
@@ -111,12 +129,16 @@ fn theme_for_fx(fx_type: FxType) -> RackTheme {
                 FxType::ThreeTapDelay => "3-TAP DELAY",
                 FxType::ModulationDelay => "MODULATION DELAY",
                 FxType::DelayChamber => "DELAY + CHAMBER",
+                FxType::ChorusChamber => "CHORUS + CHAMBER",
+                FxType::FlangerChamber => "FLANGER + CHAMBER",
+                FxType::DelayChorus => "DELAY + CHORUS",
+                FxType::DelayFlanger => "DELAY + FLANGER",
                 _ => "STEREO DELAY",
             },
-            subtitle: if fx_type == FxType::DelayChamber {
-                "DUAL ECHO + CHAMBER REVERB"
-            } else {
-                "PRECISION DIGITAL ECHO"
+            subtitle: match fx_type {
+                FxType::DelayChamber | FxType::ChorusChamber | FxType::FlangerChamber => "PCM 70 DUAL ENGINE + CHAMBER",
+                FxType::DelayChorus | FxType::DelayFlanger => "D-TWO PATTERN + MODULATION",
+                _ => "PRECISION DIGITAL ECHO",
             },
             light_face: false,
         },
@@ -441,6 +463,8 @@ pub fn render_effects_page(
     search_query: &mut String,
     cat_filter: &mut Option<FxCategory>,
     geq_band: &mut usize,
+    geq_on_faders_slot: &mut Option<usize>,
+    geq_on_faders_ch_b: &mut bool,
     fx_preset_idx: &mut [usize; 8],
     avail_w: f32,
 ) -> bool {
@@ -468,6 +492,8 @@ pub fn render_effects_page(
             fx_home_view,
             browser_open,
             geq_band,
+            geq_on_faders_slot,
+            geq_on_faders_ch_b,
             fx_preset_idx,
             avail_w,
         )
@@ -493,7 +519,7 @@ fn render_fx_browser(
             *browser_open = false;
         }
         ui.label(
-            RichText::new(format!("EFFEKT-BROWSER — FX{} (35 Effekte + Bypass)", slot_idx + 1))
+            RichText::new(format!("EFFEKT-BROWSER — FX{} (40 Effekte + Bypass)", slot_idx + 1))
                 .strong()
                 .size(10.0)
                 .color(Color32::from_rgb(120, 210, 255)),
@@ -768,11 +794,19 @@ fn render_fx_home_rack(
                             title_col,
                         );
 
-                        // Routing badge on lower left
+                        // Routing badge on lower left (shows real Insert patch targets or Send Bus)
                         let route_str = if slot.fx_type == FxType::Bypass {
                             "BYPASS".to_string()
                         } else if slot.insert_mode {
-                            "INSERT".to_string()
+                            let pl = console.insert_patch_label(i, x32_core::InsertSide::LeftA);
+                            let pr = console.insert_patch_label(i, x32_core::InsertSide::RightB);
+                            match (pl, pr) {
+                                (Some(a), Some(b)) if a == b => format!("INS {a}"),
+                                (Some(a), Some(b)) => format!("{a}/{b}"),
+                                (Some(a), None) => format!("L:{a}"),
+                                (None, Some(b)) => format!("R:{b}"),
+                                (None, None) => "INSERT".to_string(),
+                            }
                         } else if let FxSource::MixBus(b) = slot.source_left {
                             format!("BUS {}", b + 1)
                         } else {
@@ -1017,6 +1051,8 @@ fn render_fx_slot_detail(
     fx_home_view: &mut bool,
     browser_open: &mut bool,
     geq_band: &mut usize,
+    geq_on_faders_slot: &mut Option<usize>,
+    geq_on_faders_ch_b: &mut bool,
     fx_preset_idx: &mut [usize; 8],
     avail_w: f32,
 ) -> bool {
@@ -1145,7 +1181,7 @@ fn render_fx_slot_detail(
                     .selected_text(cur_bus)
                     .width(72.0)
                     .show_ui(ui, |ui| {
-                        for b in 12..16 {
+                        for b in 0..16 {
                             let lbl = format!("Bus {}", b + 1);
                             if ui
                                 .selectable_value(&mut slot.source_left, FxSource::MixBus(b), lbl)
@@ -1206,13 +1242,18 @@ fn render_fx_slot_detail(
                 | FxType::PlateReverb
                 | FxType::VintageRoom
                 | FxType::Ambience
-                | FxType::GatedReverb => {
+                | FxType::GatedReverb
+                | FxType::ReverseReverb => {
                     changed |= render_reverb_faceplate(ui, slot, in_db, out_db, theme, inner_w);
                 }
                 FxType::StereoDelay
                 | FxType::ThreeTapDelay
                 | FxType::ModulationDelay
-                | FxType::DelayChamber => {
+                | FxType::DelayChamber
+                | FxType::ChorusChamber
+                | FxType::FlangerChamber
+                | FxType::DelayChorus
+                | FxType::DelayFlanger => {
                     changed |= render_delay_faceplate(ui, slot, in_db, out_db, theme, inner_w);
                 }
                 FxType::VintageChorus
@@ -1233,7 +1274,7 @@ fn render_fx_slot_detail(
                     changed |= render_dynamics_faceplate(ui, slot, in_db, out_db, gr_db, &band_gr, theme, inner_w);
                 }
                 FxType::DualGeq31 | FxType::TruEq31 => {
-                    changed |= render_geq_faceplate(ui, slot, meters, geq_band, theme, inner_w);
+                    changed |= render_geq_faceplate(ui, slot, meters, geq_band, geq_on_faders_slot, geq_on_faders_ch_b, theme, inner_w);
                 }
                 FxType::XtecEq1 | FxType::XtecEq5 => {
                     changed |= render_xtec_faceplate(ui, slot, theme, inner_w);
@@ -1252,7 +1293,7 @@ fn render_fx_slot_detail(
                     ui.vertical_centered(|ui| {
                         ui.add_space(18.0);
                         ui.label(
-                            RichText::new("Slot steht auf BYPASS — Klicke oben auf '🔍 Info' für alle 35 X32-Effektgeräte.")
+                            RichText::new("Slot steht auf BYPASS — Klicke oben auf '🔍 Info' für alle 40 X32-Effektgeräte.")
                                 .size(11.0)
                                 .color(theme.text_muted),
                         );
@@ -2176,6 +2217,8 @@ fn render_geq_faceplate(
     slot: &mut FxSlot,
     meters: &MeterSnapshot,
     geq_band: &mut usize,
+    geq_on_faders_slot: &mut Option<usize>,
+    geq_on_faders_ch_b: &mut bool,
     theme: RackTheme,
     inner_w: f32,
 ) -> bool {
@@ -2244,6 +2287,43 @@ fn render_geq_faceplate(
             }
             if slot.geq_stereo_link || edit_ch_b {
                 slot.geq_right = [0.0; 31];
+            }
+            changed = true;
+        }
+
+        let is_gof = *geq_on_faders_slot == Some(slot.index);
+        if led_button(
+            ui,
+            "GEQ ON FADERS",
+            is_gof,
+            LedColor::Cyan,
+            Vec2::new(88.0_f32, 18.0_f32),
+            false,
+        )
+        .on_hover_text("Legt die 31 GEQ-Bänder direkt auf die rechte 8er-Fader-Bank der Konsole (X32 Handbuch S. 55)")
+        .clicked()
+        {
+            if is_gof {
+                *geq_on_faders_slot = None;
+            } else {
+                *geq_on_faders_slot = Some(slot.index);
+                *geq_on_faders_ch_b = edit_ch_b;
+            }
+        }
+
+        let mg = if edit_ch_b {
+            &mut slot.geq_master_gain_b_db
+        } else {
+            &mut slot.geq_master_gain_a_db
+        };
+        ui.label(RichText::new("Mstr:").size(9.0_f32).color(theme.text_muted));
+        if ui
+            .add(egui::DragValue::new(mg).range(-15.0_f32..=15.0_f32).speed(0.2_f32).suffix("dB"))
+            .on_hover_text("Master Gain (Handbuch S. 25)")
+            .changed()
+        {
+            if slot.geq_stereo_link {
+                slot.geq_master_gain_b_db = slot.geq_master_gain_a_db;
             }
             changed = true;
         }
@@ -2440,19 +2520,24 @@ fn render_geq_faceplate(
             }
         }
 
-        // True summed EQ frequency curve overlay across the 31 bands
+        // True summed EQ frequency curve overlay across the 31 bands (with TruEQ overlap compensation)
         let has_eq = gains.iter().any(|g| g.abs() > 0.05);
         if has_eq {
+            let eff_gains = if prop_q {
+                x32_dsp::fx_dsp::trueq_compensated_gains(gains)
+            } else {
+                *gains
+            };
             const GEQ_CURVE_PTS: usize = 80;
             let mut curve_pts = Vec::with_capacity(GEQ_CURVE_PTS);
             for k in 0..GEQ_CURVE_PTS {
                 let u = k as f32 / (GEQ_CURVE_PTS - 1) as f32;
                 let f = 20.0 * (1000.0_f32).powf(u);
                 let mut sum_db = 0.0_f32;
-                for (i, &g) in gains.iter().enumerate() {
+                for (i, &g) in eff_gains.iter().enumerate() {
                     if g.abs() > 0.05 {
                         let q = if prop_q {
-                            (1.8 + g.abs() * 0.35).clamp(1.8, 6.5)
+                            (2.2 + gains[i].abs() * 0.28).clamp(2.2, 6.2)
                         } else {
                             4.3
                         };
@@ -2952,7 +3037,8 @@ pub fn fx_encoder_labels(
         | FxType::PlateReverb
         | FxType::VintageRoom
         | FxType::Ambience
-        | FxType::GatedReverb => [
+        | FxType::GatedReverb
+        | FxType::ReverseReverb => [
             format!("Pre {:.0}ms", slot.rev_pre_delay_ms),
             format!("Dec {:.1}s", slot.rev_decay_s),
             format!("Size {:.2}", slot.rev_size),
@@ -2963,12 +3049,16 @@ pub fn fx_encoder_labels(
         FxType::StereoDelay
         | FxType::ThreeTapDelay
         | FxType::ModulationDelay
-        | FxType::DelayChamber => [
+        | FxType::DelayChamber
+        | FxType::ChorusChamber
+        | FxType::FlangerChamber
+        | FxType::DelayChorus
+        | FxType::DelayFlanger => [
             format!("L {:.0}ms", slot.dly_time_l_ms),
             format!("R {:.0}ms", slot.dly_time_r_ms),
             format!("FB {:.0}%", slot.dly_feedback * 100.0_f32),
-            format!("XFB {:.0}%", slot.dly_cross_fb * 100.0_f32),
-            format!("HiC {:.1}k", slot.dly_hi_cut_hz / 1000.0_f32),
+            format!("Bal {:+.0}%", slot.combo_balance),
+            format!("HiC {:.1}k", slot.dly_feed_hi_cut_hz / 1000.0_f32),
             "FX Home".to_string(),
         ],
         _ => [
@@ -3539,7 +3629,8 @@ pub fn render_fx_bottom_encoders(
         | FxType::PlateReverb
         | FxType::VintageRoom
         | FxType::Ambience
-        | FxType::GatedReverb => {
+        | FxType::GatedReverb
+        | FxType::ReverseReverb => {
             ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
                 ui.vertical_centered(|ui| {
                     changed |= rotary_knob_hardware_plain(ui, "PreDly", &mut slot.rev_pre_delay_ms, 0.0_f32, 150.0_f32, 22.0_f32, "ms", c_cyan, knob_size).changed();
@@ -3570,7 +3661,11 @@ pub fn render_fx_bottom_encoders(
         FxType::StereoDelay
         | FxType::ThreeTapDelay
         | FxType::ModulationDelay
-        | FxType::DelayChamber => {
+        | FxType::DelayChamber
+        | FxType::ChorusChamber
+        | FxType::FlangerChamber
+        | FxType::DelayChorus
+        | FxType::DelayFlanger => {
             ui.scope_builder(UiBuilder::new().max_rect(col_rect(0)), |ui| {
                 ui.vertical_centered(|ui| {
                     changed |= rotary_knob_hardware_plain(ui, "TimeL", &mut slot.dly_time_l_ms, 10.0_f32, 1500.0_f32, 360.0_f32, "ms", c_grn, knob_size).changed();

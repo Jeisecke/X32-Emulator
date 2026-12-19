@@ -1,5 +1,15 @@
 use serde::{Deserialize, Serialize};
 
+fn default_db_16() -> [f32; 16] {
+    [-120.0; 16]
+}
+fn default_db_6() -> [f32; 6] {
+    [-120.0; 6]
+}
+fn default_gr_6() -> [f32; 6] {
+    [0.0; 6]
+}
+
 /// Real-time metering snapshot emitted by the DSP thread for the 60 FPS UI.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MeterSnapshot {
@@ -52,6 +62,19 @@ pub struct MeterSnapshot {
     pub fx_gr_db: [f32; 8],
     /// Live Combinator 5-band gain reduction per FX slot in dB
     pub fx_band_gr_db: [[f32; 5]; 8],
+
+    /// Output 1-16 levels in dBFS
+    #[serde(default = "default_db_16")]
+    pub out16_db: [f32; 16],
+    /// Aux Out 1-6 levels in dBFS
+    #[serde(default = "default_db_6")]
+    pub aux_out_db: [f32; 6],
+    /// Ultranet P16 Out 1-16 levels in dBFS
+    #[serde(default = "default_db_16")]
+    pub p16_db: [f32; 16],
+    /// Matrix 1-6 compressor GR in dB
+    #[serde(default = "default_gr_6")]
+    pub matrix_comp_gr_db: [f32; 6],
 }
 
 impl Default for MeterSnapshot {
@@ -79,6 +102,10 @@ impl Default for MeterSnapshot {
             fx_out_db: [[-120.0; 2]; 8],
             fx_gr_db: [0.0; 8],
             fx_band_gr_db: [[0.0; 5]; 8],
+            out16_db: [-120.0; 16],
+            aux_out_db: [-120.0; 6],
+            p16_db: [-120.0; 16],
+            matrix_comp_gr_db: [0.0; 6],
         }
     }
 }

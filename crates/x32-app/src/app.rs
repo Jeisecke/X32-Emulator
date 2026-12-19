@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use crossbeam_channel::{bounded, Receiver, Sender};
 use egui::{Color32, ComboBox, RichText, Vec2};
-use x32_audio::{start_best_audio_backend, AudioBackend, MultitrackTransport};
+use x32_audio::{start_best_audio_backend, AudioBackend, MultitrackTransport, UsbRecorder};
 use x32_core::{
     ConsoleCommand, ConsoleState, ListenPoint, MeterSnapshot, PatchbayState, Scene,
     SelectedStrip, ShowFile,
@@ -36,6 +36,7 @@ pub struct X32EmulatorApp {
     cmd_tx: Sender<ConsoleCommand>,
     meter_rx: Receiver<MeterSnapshot>,
     transport: MultitrackTransport,
+    usb_recorder: UsbRecorder,
     audio_backend: Box<dyn AudioBackend>,
     audio_warning: Option<String>,
 
@@ -55,11 +56,13 @@ impl X32EmulatorApp {
         let console = ConsoleState::default();
         let patchbay = PatchbayState::default();
         let transport = MultitrackTransport::new();
+        let usb_recorder = UsbRecorder::new();
 
         let (cmd_tx, cmd_rx) = bounded::<ConsoleCommand>(128);
         let (meter_tx, meter_rx) = bounded::<MeterSnapshot>(16);
 
-        let engine = DspEngine::new(console.clone(), patchbay.clone(), cmd_rx, meter_tx);
+        let mut engine = DspEngine::new(console.clone(), patchbay.clone(), cmd_rx, meter_tx);
+        engine.set_usb_tape_hook(usb_recorder.audio_hook());
         let provider = Box::new(transport.provider());
         let (audio_backend, audio_warning) = start_best_audio_backend(engine, provider);
 
@@ -72,6 +75,7 @@ impl X32EmulatorApp {
             cmd_tx,
             meter_rx,
             transport,
+            usb_recorder,
             audio_backend,
             audio_warning,
             active_tab: MainTab::Console,
@@ -262,6 +266,7 @@ impl X32EmulatorApp {
 impl eframe::App for X32EmulatorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_keyboard_shortcuts(ctx);
+        self.usb_recorder.poll();
         // Drain all queued meter frames to keep the freshest one
         while let Ok(m) = self.meter_rx.try_recv() {
             self.meters = m;
@@ -270,6 +275,8 @@ impl eframe::App for X32EmulatorApp {
         // Adaptive refresh: ~30 FPS when audio/meters are active, ~4 FPS when idle
         let audio_active = self.transport.is_playing()
             || self.transport.is_test_signal()
+            || self.usb_recorder.is_recording()
+            || self.usb_recorder.is_playing()
             || self.console.monitor.osc_on
             || self.meters.main_lr_db[0] > -85.0
             || self.meters.main_lr_db[1] > -85.0
@@ -390,6 +397,70 @@ impl eframe::App for X32EmulatorApp {
 
                 if led_button(
                     ui,
+                    "TALK A",
+                    self.console.monitor.talkback.talk_a_on,
+                    LedColor::Amber,
+                    Vec2::new(56.0_f32, 24.0_f32),
+                    false,
+                )
+                .on_hover_text("Talkback A umschalten (Bus 1–8 Standard)")
+                .clicked()
+                {
+                    self.console.monitor.talkback.talk_a_on =
+                        !self.console.monitor.talkback.talk_a_on;
+                    self.sync_console();
+                }
+                if led_button(
+                    ui,
+                    "TALK B",
+                    self.console.monitor.talkback.talk_b_on,
+                    LedColor::Amber,
+                    Vec2::new(56.0_f32, 24.0_f32),
+                    false,
+                )
+                .on_hover_text("Talkback B umschalten (Main LR Standard)")
+                .clicked()
+                {
+                    self.console.monitor.talkback.talk_b_on =
+                        !self.console.monitor.talkback.talk_b_on;
+                    self.sync_console();
+                }
+                if led_button(
+                    ui,
+                    "MON",
+                    self.active_tab == MainTab::Console
+                        && self.console_ui.tft.page == TftMainPage::Monitor,
+                    LedColor::Cyan,
+                    Vec2::new(44.0_f32, 24.0_f32),
+                    false,
+                )
+                .on_hover_text("Monitor / Talkback / Oscillator im TFT öffnen")
+                .clicked()
+                {
+                    self.active_tab = MainTab::Console;
+                    self.console_ui.tft.page = TftMainPage::Monitor;
+                }
+                if led_button(
+                    ui,
+                    "USB",
+                    self.active_tab == MainTab::Console
+                        && self.console_ui.tft.page == TftMainPage::Recorder
+                        || self.usb_recorder.is_recording(),
+                    LedColor::Red,
+                    Vec2::new(44.0_f32, 24.0_f32),
+                    false,
+                )
+                .on_hover_text("USB 2-Track WAV Recorder im TFT öffnen")
+                .clicked()
+                {
+                    self.active_tab = MainTab::Console;
+                    self.console_ui.tft.page = TftMainPage::Recorder;
+                }
+
+                ui.separator();
+
+                if led_button(
+                    ui,
                     "LERNMODUS",
                     self.tutor_open,
                     LedColor::Blue,
@@ -488,6 +559,7 @@ impl eframe::App for X32EmulatorApp {
                     &self.meters,
                     &mut self.console_ui,
                     &mut self.scenes,
+                    &self.usb_recorder,
                     self.transport.is_playing(),
                 ) {
                     self.sync_console();

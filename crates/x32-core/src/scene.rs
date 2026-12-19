@@ -165,7 +165,45 @@ impl ChannelPreset {
     }
 }
 
-/// X32 Scene Recall Safes protecting specific console sections from being overwritten on recall.
+/// Granular per-parameter Recall Safes (X32 Manual p. 64).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ParameterSafes {
+    // Input channels
+    pub in_ha_preamp: bool,
+    pub in_config: bool,
+    pub in_eq: bool,
+    pub in_gate_dyn: bool,
+    pub in_insert: bool,
+    pub in_groups: bool,
+    pub in_fader_pan_mute: bool,
+    pub in_sends: bool,
+    // Mix buses / Matrices / Main
+    pub bus_config: bool,
+    pub bus_eq: bool,
+    pub bus_dyn: bool,
+    pub bus_insert: bool,
+    pub bus_groups: bool,
+    pub bus_fader_pan_mute: bool,
+    // Console global
+    pub con_config: bool,
+    pub con_solo_mon: bool,
+    pub con_routing: bool,
+    pub con_out_patch: bool,
+}
+
+/// Granular per-channel/strip Recall Safes (X32 Manual p. 64).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ChannelSafes {
+    pub ch_safe: [bool; 32],
+    pub aux_safe: [bool; 8],
+    pub fx_rtn_safe: [bool; 4],
+    pub bus_safe: [bool; 16],
+    pub mtx_safe: [bool; 6],
+    pub fx_slot_safe: [bool; 8],
+    pub dca_safe: [bool; 8],
+}
+
+/// X32 Scene Recall Safes protecting specific console sections, parameters, or channels from recall.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct RecallSafes {
     pub routing: bool,
@@ -175,6 +213,10 @@ pub struct RecallSafes {
     pub bus_masters: bool,
     pub dcas: bool,
     pub mute_groups: bool,
+    #[serde(default)]
+    pub params: ParameterSafes,
+    #[serde(default)]
+    pub channels: ChannelSafes,
 }
 
 /// Named console scene snapshot.
@@ -182,44 +224,240 @@ pub struct RecallSafes {
 pub struct Scene {
     pub name: String,
     pub notes: String,
+    #[serde(default)]
+    pub skip: bool,
     pub state: Box<ConsoleState>,
 }
 
 impl Scene {
-    /// Recalls this scene into `console`, preserving any sections marked safe in `safes`.
+    /// Recalls this scene into `console`, preserving any sections, parameters, or channels marked safe.
     pub fn recall_into(&self, console: &mut ConsoleState, safes: &RecallSafes) {
-        let prev_routing = safes.routing.then(|| console.routing.clone());
-        let prev_main = safes.main_lr.then(|| console.main_bus.clone());
-        let prev_fx = safes.fx_rack.then(|| console.fx_rack.clone());
-        let prev_mon = safes.monitor.then(|| console.monitor.clone());
-        let prev_buses = safes.bus_masters.then(|| console.mix_buses.clone());
-        let prev_dcas = safes.dcas.then(|| console.dcas.clone());
-        let prev_mgs = safes.mute_groups.then(|| console.mute_groups.clone());
-        let prev_safes = console.recall_safes;
+        let prev = Box::new(console.clone());
+        let p = &safes.params;
+        let c = &safes.channels;
 
         *console = (*self.state).clone();
-        console.recall_safes = prev_safes;
+        console.recall_safes = prev.recall_safes;
 
-        if let Some(r) = prev_routing {
-            console.routing = r;
+        // Legacy coarse console safes + granular console parameter safes
+        if safes.routing || p.con_routing {
+            console.routing.input_blocks = prev.routing.input_blocks;
+            console.routing.aux_in_remap = prev.routing.aux_in_remap;
         }
-        if let Some(m) = prev_main {
-            console.main_bus = m;
+        if safes.routing || p.con_out_patch {
+            console.routing.outputs = prev.routing.outputs;
+            console.routing.aux_outputs = prev.routing.aux_outputs;
+            console.routing.p16_outputs = prev.routing.p16_outputs;
+            console.routing.card_out_blocks = prev.routing.card_out_blocks;
+            console.routing.aes50a_out_blocks = prev.routing.aes50a_out_blocks;
+            console.routing.aes50b_out_blocks = prev.routing.aes50b_out_blocks;
+            console.routing.xlr_out_blocks = prev.routing.xlr_out_blocks;
         }
-        if let Some(f) = prev_fx {
-            console.fx_rack = f;
+        if p.con_config {
+            console.lcr_pan_mode = prev.lcr_pan_mode;
+            console.stereo_link_prefs = prev.stereo_link_prefs;
+            console.assign = prev.assign;
         }
-        if let Some(m) = prev_mon {
-            console.monitor = m;
+        if safes.monitor || p.con_solo_mon {
+            console.monitor = prev.monitor;
         }
-        if let Some(b) = prev_buses {
-            console.mix_buses = b;
+        if safes.mute_groups {
+            console.mute_groups = prev.mute_groups;
         }
-        if let Some(d) = prev_dcas {
-            console.dcas = d;
+
+        // Main LR / M/C
+        if safes.main_lr {
+            console.main_bus = prev.main_bus;
+        } else {
+            if p.bus_config {
+                console.main_bus.lr_scribble = prev.main_bus.lr_scribble;
+                console.main_bus.mc_scribble = prev.main_bus.mc_scribble;
+            }
+            if p.bus_eq {
+                console.main_bus.lr_eq = prev.main_bus.lr_eq;
+                console.main_bus.mc_eq = prev.main_bus.mc_eq;
+            }
+            if p.bus_dyn {
+                console.main_bus.lr_dynamics = prev.main_bus.lr_dynamics;
+                console.main_bus.mc_dynamics = prev.main_bus.mc_dynamics;
+            }
+            if p.bus_insert {
+                console.main_bus.lr_insert = prev.main_bus.lr_insert;
+                console.main_bus.mc_insert = prev.main_bus.mc_insert;
+            }
+            if p.bus_fader_pan_mute {
+                console.main_bus.lr_fader = prev.main_bus.lr_fader;
+                console.main_bus.lr_mute = prev.main_bus.lr_mute;
+                console.main_bus.lr_pan = prev.main_bus.lr_pan;
+                console.main_bus.mc_fader = prev.main_bus.mc_fader;
+                console.main_bus.mc_mute = prev.main_bus.mc_mute;
+            }
         }
-        if let Some(mg) = prev_mgs {
-            console.mute_groups = mg;
+
+        // FX Rack (slot-by-slot or full)
+        if safes.fx_rack {
+            console.fx_rack = prev.fx_rack;
+        } else {
+            for s in 0..8 {
+                if c.fx_slot_safe[s] {
+                    console.fx_rack.slots[s] = prev.fx_rack.slots[s].clone();
+                }
+            }
+        }
+
+        // DCAs (per-DCA or full)
+        if safes.dcas {
+            console.dcas = prev.dcas;
+        } else {
+            for d in 0..8 {
+                if c.dca_safe[d] {
+                    console.dcas[d] = prev.dcas[d].clone();
+                }
+            }
+        }
+
+        // Input Channels 1..32
+        for i in 0..32 {
+            if c.ch_safe[i] {
+                console.channels[i] = prev.channels[i].clone();
+                continue;
+            }
+            if p.in_ha_preamp {
+                console.channels[i].preamp = prev.channels[i].preamp.clone();
+            }
+            if p.in_config {
+                console.channels[i].scribble = prev.channels[i].scribble.clone();
+                console.channels[i].source_override = prev.channels[i].source_override;
+                console.channels[i].stereo_link = prev.channels[i].stereo_link;
+            }
+            if p.in_eq {
+                console.channels[i].eq = prev.channels[i].eq.clone();
+            }
+            if p.in_gate_dyn {
+                console.channels[i].gate = prev.channels[i].gate.clone();
+                console.channels[i].dynamics = prev.channels[i].dynamics.clone();
+            }
+            if p.in_insert {
+                console.channels[i].insert = prev.channels[i].insert.clone();
+            }
+            if p.in_groups {
+                console.channels[i].dca_mask = prev.channels[i].dca_mask;
+                console.channels[i].mute_group_mask = prev.channels[i].mute_group_mask;
+            }
+            if p.in_fader_pan_mute {
+                console.channels[i].fader = prev.channels[i].fader;
+                console.channels[i].pan = prev.channels[i].pan;
+                console.channels[i].mute = prev.channels[i].mute;
+                console.channels[i].main_st = prev.channels[i].main_st;
+                console.channels[i].main_mono = prev.channels[i].main_mono;
+                console.channels[i].mono_level = prev.channels[i].mono_level;
+            }
+            if p.in_sends {
+                console.channels[i].sends = prev.channels[i].sends.clone();
+            }
+        }
+
+        // Aux Channels 1..8
+        for i in 0..8 {
+            if c.aux_safe[i] {
+                console.aux_channels[i] = prev.aux_channels[i].clone();
+                continue;
+            }
+            if p.in_eq {
+                console.aux_channels[i].eq = prev.aux_channels[i].eq.clone();
+            }
+            if p.in_config {
+                console.aux_channels[i].scribble = prev.aux_channels[i].scribble.clone();
+                console.aux_channels[i].source_override = prev.aux_channels[i].source_override;
+            }
+            if p.in_groups {
+                console.aux_channels[i].dca_mask = prev.aux_channels[i].dca_mask;
+                console.aux_channels[i].mute_group_mask = prev.aux_channels[i].mute_group_mask;
+            }
+            if p.in_fader_pan_mute {
+                console.aux_channels[i].fader = prev.aux_channels[i].fader;
+                console.aux_channels[i].pan = prev.aux_channels[i].pan;
+                console.aux_channels[i].mute = prev.aux_channels[i].mute;
+            }
+            if p.in_sends {
+                console.aux_channels[i].sends = prev.aux_channels[i].sends.clone();
+            }
+        }
+
+        // FX Returns 1..4
+        for i in 0..4 {
+            if c.fx_rtn_safe[i] {
+                console.fx_returns[i] = prev.fx_returns[i].clone();
+                continue;
+            }
+            if p.in_eq {
+                console.fx_returns[i].eq = prev.fx_returns[i].eq.clone();
+            }
+            if p.in_fader_pan_mute {
+                console.fx_returns[i].fader = prev.fx_returns[i].fader;
+                console.fx_returns[i].pan = prev.fx_returns[i].pan;
+                console.fx_returns[i].mute = prev.fx_returns[i].mute;
+            }
+            if p.in_sends {
+                console.fx_returns[i].sends = prev.fx_returns[i].sends.clone();
+            }
+        }
+
+        // Mix Buses 1..16
+        if safes.bus_masters {
+            console.mix_buses = prev.mix_buses;
+        } else {
+            for b in 0..16 {
+                if c.bus_safe[b] {
+                    console.mix_buses[b] = prev.mix_buses[b].clone();
+                    continue;
+                }
+                if p.bus_config {
+                    console.mix_buses[b].scribble = prev.mix_buses[b].scribble.clone();
+                    console.mix_buses[b].stereo_link = prev.mix_buses[b].stereo_link;
+                }
+                if p.bus_eq {
+                    console.mix_buses[b].eq = prev.mix_buses[b].eq.clone();
+                }
+                if p.bus_dyn {
+                    console.mix_buses[b].dynamics = prev.mix_buses[b].dynamics.clone();
+                }
+                if p.bus_insert {
+                    console.mix_buses[b].insert = prev.mix_buses[b].insert.clone();
+                }
+                if p.bus_groups {
+                    console.mix_buses[b].dca_mask = prev.mix_buses[b].dca_mask;
+                    console.mix_buses[b].mute_group_mask = prev.mix_buses[b].mute_group_mask;
+                }
+                if p.bus_fader_pan_mute {
+                    console.mix_buses[b].fader = prev.mix_buses[b].fader;
+                    console.mix_buses[b].pan = prev.mix_buses[b].pan;
+                    console.mix_buses[b].mute = prev.mix_buses[b].mute;
+                    console.mix_buses[b].main_st = prev.mix_buses[b].main_st;
+                    console.mix_buses[b].main_mono = prev.mix_buses[b].main_mono;
+                }
+            }
+        }
+
+        // Matrices 1..6
+        for m in 0..6 {
+            if c.mtx_safe[m] {
+                console.matrices[m] = prev.matrices[m].clone();
+                continue;
+            }
+            if p.bus_eq {
+                console.matrices[m].eq = prev.matrices[m].eq.clone();
+            }
+            if p.bus_dyn {
+                console.matrices[m].dynamics = prev.matrices[m].dynamics.clone();
+            }
+            if p.bus_insert {
+                console.matrices[m].insert = prev.matrices[m].insert.clone();
+            }
+            if p.bus_fader_pan_mute {
+                console.matrices[m].fader = prev.matrices[m].fader;
+                console.matrices[m].mute = prev.matrices[m].mute;
+            }
         }
     }
 }

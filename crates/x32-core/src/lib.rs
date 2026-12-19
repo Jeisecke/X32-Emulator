@@ -1,3 +1,4 @@
+pub mod assign;
 pub mod bus;
 pub mod channel;
 pub mod fx;
@@ -8,23 +9,82 @@ pub mod scene;
 
 use serde::{Deserialize, Serialize};
 
+pub use assign::{AssignButtonTarget, AssignConfig, AssignEncoderTarget, AssignSet};
 pub use bus::{DcaGroup, MainBus, MatrixBus, MatrixSend, MixBus, MuteGroup};
 pub use channel::{
     db_to_fader, db_to_linear, fader_to_db, fader_to_linear, linear_to_db, AuxChannel, BusSend,
-    DetMode, DynMode, DynamicsConfig, EnvMode, EqBand, EqMode, FxReturnChannel, GateConfig,
-    GateMode, InputChannel, InsertConfig, KeyFilterType, KeySource, ParametricEq, PreampConfig,
-    ScribbleColor, ScribbleStrip, SendTapPoint,
+    ChannelSource, DetMode, DynMode, DynamicsConfig, EnvMode, EqBand, EqMode, FxReturnChannel,
+    GateConfig, GateMode, InputChannel, InsertConfig, InsertSide, KeyFilterType, KeySource,
+    ParametricEq, PreampConfig, ScribbleColor, ScribbleIcon, ScribbleStrip, SendTapPoint,
 };
-pub use fx::{FxCategory, FxRack, FxSlot, FxSource, FxType, ISO_31_BANDS_HZ};
+pub use fx::{
+    FxCategory, FxRack, FxSlot, FxSource, FxType, DLY_FACTOR_LABELS, DLY_FACTOR_MULTS,
+    ISO_31_BANDS_HZ,
+};
 pub use meters::MeterSnapshot;
 pub use patchbay::{
     Cable, CableColor, CableKind, JackId, ListenPoint, MicType, PatchbayState,
 };
 pub use routing::{
-    AuxInRemap, InputBlockSource, MonitorConfig, OscillatorType, OutputAssignment,
-    OutputBlockSource, OutputSource, OutputTap, RoutingConfig, SoloMode, XlrOutBlockSource,
+    AuxInRemap, InputBlockSource, MonitorConfig, MonitorSource, OscillatorType, OutputAssignment,
+    OutputBlockSource, OutputSource, OutputTap, RoutingConfig, SoloMode, TalkbackConfig,
+    UsbRecConfig, UsbRecSource, XlrOutBlockSource,
 };
-pub use scene::{initialize_console, ChannelPreset, RecallSafes, Scene, ShowFile};
+pub use scene::{
+    initialize_console, ChannelPreset, ChannelSafes, ParameterSafes, RecallSafes, Scene, ShowFile,
+};
+
+/// Global preferences controlling which parameter groups synchronize across stereo-linked channels (X32 Manual p. 51).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StereoLinkPrefs {
+    pub preamp_ha: bool,
+    pub delay: bool,
+    pub eq: bool,
+    pub dynamics: bool,
+    pub fader_mute: bool,
+}
+
+impl Default for StereoLinkPrefs {
+    fn default() -> Self {
+        Self {
+            preamp_ha: true,
+            delay: true,
+            eq: true,
+            dynamics: true,
+            fader_mute: true,
+        }
+    }
+}
+
+/// Global Mix Bus pre-configuration presets (X32 Manual p. 52).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BusPreConfigPreset {
+    Pre8Post8,
+    Pre8Post4Sub4,
+    Pre6Post4Sub6,
+    Pre4Post4Sub8,
+    Pre10Post6,
+}
+
+impl BusPreConfigPreset {
+    pub const ALL: [Self; 5] = [
+        Self::Pre8Post8,
+        Self::Pre8Post4Sub4,
+        Self::Pre6Post4Sub6,
+        Self::Pre4Post4Sub8,
+        Self::Pre10Post6,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pre8Post8 => "8 Pre / 8 Post",
+            Self::Pre8Post4Sub4 => "8 Pre / 4 Sub / 4 Post",
+            Self::Pre6Post4Sub6 => "6 Pre / 6 Sub / 4 Post",
+            Self::Pre4Post4Sub8 => "4 Pre / 8 Sub / 4 Post",
+            Self::Pre10Post6 => "10 Pre / 6 Post",
+        }
+    }
+}
 
 /// Currently selected strip on the X32 Compact surface (drives Channel Strip & TFT Home/EQ/Dyn).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +122,12 @@ pub struct ConsoleState {
     pub rta_source_bus: Option<usize>,
     #[serde(default)]
     pub recall_safes: RecallSafes,
+    #[serde(default)]
+    pub stereo_link_prefs: StereoLinkPrefs,
+    #[serde(default)]
+    pub lcr_pan_mode: bool,
+    #[serde(default)]
+    pub assign: AssignConfig,
 }
 
 impl Default for ConsoleState {
@@ -84,6 +150,9 @@ impl Default for ConsoleState {
             rta_follow_selected: true,
             rta_source_bus: None,
             recall_safes: RecallSafes::default(),
+            stereo_link_prefs: StereoLinkPrefs::default(),
+            lcr_pan_mode: false,
+            assign: AssignConfig::default(),
         }
     }
 }
@@ -127,21 +196,24 @@ impl ConsoleState {
         false
     }
 
-    /// Returns true if any channel, aux, fx return, bus, matrix, or main has Solo engaged.
+    /// Returns true if any channel, aux, fx return, bus, matrix, main, or DCA has Solo engaged.
     pub fn any_solo_active(&self) -> bool {
         self.channels.iter().any(|c| c.solo)
             || self.aux_channels.iter().any(|a| a.solo)
             || self.fx_returns.iter().any(|f| f.solo)
             || self.mix_buses.iter().any(|b| b.solo)
             || self.matrices.iter().any(|m| m.solo)
+            || self.dcas.iter().any(|d| d.solo)
             || self.main_bus.lr_solo
             || self.main_bus.mc_solo
     }
 
-    /// Clears all solo buttons (X32 "Clear Solo").
+    /// Clears all solo buttons and key solos (X32 "Clear Solo").
     pub fn clear_all_solos(&mut self) {
         for c in &mut self.channels {
             c.solo = false;
+            c.gate.key_solo = false;
+            c.dynamics.key_solo = false;
         }
         for a in &mut self.aux_channels {
             a.solo = false;
@@ -155,16 +227,205 @@ impl ConsoleState {
         for m in &mut self.matrices {
             m.solo = false;
         }
+        for d in &mut self.dcas {
+            d.solo = false;
+        }
         self.main_bus.lr_solo = false;
         self.main_bus.mc_solo = false;
     }
 
-    /// Engages solo on a strip, respecting `monitor.exclusive_solo`.
-    pub fn set_solo_input(&mut self, ch_idx: usize, on: bool) {
-        if on && self.monitor.exclusive_solo {
+    /// Engages solo on any strip, honoring `exclusive_solo` and `select_follows_solo`.
+    pub fn set_solo(&mut self, strip: SelectedStrip, active: bool) {
+        if active && self.monitor.exclusive_solo {
             self.clear_all_solos();
         }
-        self.channels[ch_idx].solo = on;
+        match strip {
+            SelectedStrip::Input(i) if i < 32 => self.channels[i].solo = active,
+            SelectedStrip::Aux(i) if i < 8 => self.aux_channels[i].solo = active,
+            SelectedStrip::FxReturn(i) if i < 4 => self.fx_returns[i].solo = active,
+            SelectedStrip::MixBus(i) if i < 16 => self.mix_buses[i].solo = active,
+            SelectedStrip::Matrix(i) if i < 6 => self.matrices[i].solo = active,
+            SelectedStrip::MainLr => self.main_bus.lr_solo = active,
+            SelectedStrip::MainMc => self.main_bus.mc_solo = active,
+            SelectedStrip::Dca(i) if i < 8 => self.dcas[i].solo = active,
+            _ => {}
+        }
+        if active && self.monitor.select_follows_solo {
+            self.selected = strip;
+        }
+    }
+
+    /// Selects a strip, honoring `solo_follows_select`.
+    pub fn select_strip(&mut self, strip: SelectedStrip) {
+        self.selected = strip;
+        if self.monitor.solo_follows_select {
+            self.set_solo(strip, true);
+        }
+    }
+
+    /// Engages solo on an input strip, respecting `monitor.exclusive_solo`.
+    pub fn set_solo_input(&mut self, ch_idx: usize, on: bool) {
+        self.set_solo(SelectedStrip::Input(ch_idx), on);
+    }
+
+    /// Stereo-links or unlinks an odd/even Input Channel pair (`pair_idx` in `0..16`, channels `2*p` & `2*p+1`).
+    pub fn set_channel_pair_link(&mut self, pair_idx: usize, linked: bool) {
+        if pair_idx >= 16 {
+            return;
+        }
+        let c0 = pair_idx * 2;
+        let c1 = c0 + 1;
+        self.channels[c0].stereo_link = linked;
+        self.channels[c1].stereo_link = linked;
+        if linked {
+            self.channels[c0].pan = -1.0;
+            self.channels[c1].pan = 1.0;
+            self.sync_stereo_links_from(SelectedStrip::Input(c0));
+        } else {
+            self.channels[c0].pan = 0.0;
+            self.channels[c1].pan = 0.0;
+        }
+    }
+
+    /// Synchronizes stereo-linked partner parameters from the edited `strip` per `stereo_link_prefs`.
+    pub fn sync_stereo_links_from(&mut self, strip: SelectedStrip) {
+        let prefs = self.stereo_link_prefs;
+        match strip {
+            SelectedStrip::Input(i) if i < 32 && self.channels[i].stereo_link => {
+                let partner = if i % 2 == 0 { i + 1 } else { i - 1 };
+                if partner >= 32 || !self.channels[partner].stereo_link {
+                    return;
+                }
+                let src = self.channels[i].clone();
+                let dst = &mut self.channels[partner];
+                if prefs.preamp_ha {
+                    dst.preamp.gain_db = src.preamp.gain_db;
+                    dst.preamp.phantom_48v = src.preamp.phantom_48v;
+                    dst.preamp.phase_invert = src.preamp.phase_invert;
+                    dst.preamp.low_cut_on = src.preamp.low_cut_on;
+                    dst.preamp.low_cut_freq = src.preamp.low_cut_freq;
+                }
+                if prefs.delay {
+                    dst.preamp.delay_on = src.preamp.delay_on;
+                    dst.preamp.delay_ms = src.preamp.delay_ms;
+                }
+                if prefs.eq {
+                    dst.eq = src.eq;
+                }
+                if prefs.dynamics {
+                    dst.gate = src.gate;
+                    dst.dynamics = src.dynamics;
+                }
+                if prefs.fader_mute {
+                    dst.fader = src.fader;
+                    dst.mute = src.mute;
+                    dst.main_st = src.main_st;
+                    dst.main_mono = src.main_mono;
+                    dst.mono_level = src.mono_level;
+                    dst.dca_mask = src.dca_mask;
+                    dst.mute_group_mask = src.mute_group_mask;
+                }
+            }
+            SelectedStrip::MixBus(b) if b < 16 && self.mix_buses[b].stereo_link => {
+                let partner = if b % 2 == 0 { b + 1 } else { b - 1 };
+                if partner >= 16 || !self.mix_buses[partner].stereo_link {
+                    return;
+                }
+                let src = self.mix_buses[b].clone();
+                let dst = &mut self.mix_buses[partner];
+                if prefs.eq {
+                    dst.eq = src.eq;
+                }
+                if prefs.dynamics {
+                    dst.dynamics = src.dynamics;
+                }
+                if prefs.fader_mute {
+                    dst.fader = src.fader;
+                    dst.mute = src.mute;
+                    dst.main_st = src.main_st;
+                    dst.main_mono = src.main_mono;
+                    dst.dca_mask = src.dca_mask;
+                    dst.mute_group_mask = src.mute_group_mask;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Applies one of the 5 global X32 Mix Bus Pre-Configuration presets (Manual p. 52).
+    pub fn apply_bus_pre_config(&mut self, preset: BusPreConfigPreset) {
+        let pair_taps: [SendTapPoint; 8] = match preset {
+            BusPreConfigPreset::Pre8Post8 => [
+                SendTapPoint::PreFader,
+                SendTapPoint::PreFader,
+                SendTapPoint::PreFader,
+                SendTapPoint::PreFader,
+                SendTapPoint::PostFader,
+                SendTapPoint::PostFader,
+                SendTapPoint::PostFader,
+                SendTapPoint::PostFader,
+            ],
+            BusPreConfigPreset::Pre8Post4Sub4 => [
+                SendTapPoint::PreFader,
+                SendTapPoint::PreFader,
+                SendTapPoint::PreFader,
+                SendTapPoint::PreFader,
+                SendTapPoint::SubGroup,
+                SendTapPoint::SubGroup,
+                SendTapPoint::PostFader,
+                SendTapPoint::PostFader,
+            ],
+            BusPreConfigPreset::Pre6Post4Sub6 => [
+                SendTapPoint::PreFader,
+                SendTapPoint::PreFader,
+                SendTapPoint::PreFader,
+                SendTapPoint::SubGroup,
+                SendTapPoint::SubGroup,
+                SendTapPoint::SubGroup,
+                SendTapPoint::PostFader,
+                SendTapPoint::PostFader,
+            ],
+            BusPreConfigPreset::Pre4Post4Sub8 => [
+                SendTapPoint::PreFader,
+                SendTapPoint::PreFader,
+                SendTapPoint::SubGroup,
+                SendTapPoint::SubGroup,
+                SendTapPoint::SubGroup,
+                SendTapPoint::SubGroup,
+                SendTapPoint::PostFader,
+                SendTapPoint::PostFader,
+            ],
+            BusPreConfigPreset::Pre10Post6 => [
+                SendTapPoint::PreFader,
+                SendTapPoint::PreFader,
+                SendTapPoint::PreFader,
+                SendTapPoint::PreFader,
+                SendTapPoint::PreFader,
+                SendTapPoint::PostFader,
+                SendTapPoint::PostFader,
+                SendTapPoint::PostFader,
+            ],
+        };
+        for (p, tap) in pair_taps.iter().enumerate() {
+            self.set_bus_pair_tap(p, *tap);
+            for offset in 0..2 {
+                let b = p * 2 + offset;
+                match tap {
+                    SendTapPoint::PreFader => {
+                        self.mix_buses[b].main_st = false;
+                        self.mix_buses[b].scribble.color = ScribbleColor::Yellow;
+                    }
+                    SendTapPoint::SubGroup => {
+                        self.mix_buses[b].main_st = true;
+                        self.mix_buses[b].scribble.color = ScribbleColor::Blue;
+                    }
+                    _ => {
+                        self.mix_buses[b].main_st = false;
+                        self.mix_buses[b].scribble.color = ScribbleColor::Magenta;
+                    }
+                }
+            }
+        }
     }
 
     /// Configures global tap point for an odd/even Mix Bus pair `pair_idx` (`0..8`, covering buses `2*p` & `2*p+1`).
@@ -226,6 +487,93 @@ impl ConsoleState {
             self.mix_buses[b0].pan = 0.0;
             self.mix_buses[b1].pan = 0.0;
         }
+    }
+
+    fn sides_overlap(a: InsertSide, b: InsertSide) -> bool {
+        a == InsertSide::Stereo || b == InsertSide::Stereo || a == b
+    }
+
+    /// Returns a human-readable label of the strip currently patched to `(fx_slot, side)`, if any.
+    pub fn insert_patch_label(&self, fx_slot: usize, side: InsertSide) -> Option<String> {
+        for (i, ch) in self.channels.iter().enumerate() {
+            if ch.insert.on && ch.insert.fx_slot == fx_slot && Self::sides_overlap(ch.insert.side, side) {
+                return Some(format!("Ch {:02}", i + 1));
+            }
+        }
+        for (i, bus) in self.mix_buses.iter().enumerate() {
+            if bus.insert.on && bus.insert.fx_slot == fx_slot && Self::sides_overlap(bus.insert.side, side) {
+                return Some(format!("Bus {:02}", i + 1));
+            }
+        }
+        for (i, mtx) in self.matrices.iter().enumerate() {
+            if mtx.insert.on && mtx.insert.fx_slot == fx_slot && Self::sides_overlap(mtx.insert.side, side) {
+                return Some(format!("Mtx {}", i + 1));
+            }
+        }
+        if self.main_bus.lr_insert.on
+            && self.main_bus.lr_insert.fx_slot == fx_slot
+            && Self::sides_overlap(self.main_bus.lr_insert.side, side)
+        {
+            return Some("Main LR".to_string());
+        }
+        if self.main_bus.mc_insert.on
+            && self.main_bus.mc_insert.fx_slot == fx_slot
+            && Self::sides_overlap(self.main_bus.mc_insert.side, side)
+        {
+            return Some("Main M/C".to_string());
+        }
+        None
+    }
+
+    /// Checks whether inserting `(fx_slot, side)` on a strip other than `ignore` conflicts with an active insert.
+    pub fn insert_conflicts(
+        &self,
+        fx_slot: usize,
+        side: InsertSide,
+        ignore: SelectedStrip,
+    ) -> Option<String> {
+        for (i, ch) in self.channels.iter().enumerate() {
+            if ignore != SelectedStrip::Input(i)
+                && ch.insert.on
+                && ch.insert.fx_slot == fx_slot
+                && Self::sides_overlap(ch.insert.side, side)
+            {
+                return Some(format!("Ch {:02} ({})", i + 1, ch.insert.side.label()));
+            }
+        }
+        for (i, bus) in self.mix_buses.iter().enumerate() {
+            if ignore != SelectedStrip::MixBus(i)
+                && bus.insert.on
+                && bus.insert.fx_slot == fx_slot
+                && Self::sides_overlap(bus.insert.side, side)
+            {
+                return Some(format!("Bus {:02} ({})", i + 1, bus.insert.side.label()));
+            }
+        }
+        for (i, mtx) in self.matrices.iter().enumerate() {
+            if ignore != SelectedStrip::Matrix(i)
+                && mtx.insert.on
+                && mtx.insert.fx_slot == fx_slot
+                && Self::sides_overlap(mtx.insert.side, side)
+            {
+                return Some(format!("Mtx {} ({})", i + 1, mtx.insert.side.label()));
+            }
+        }
+        if ignore != SelectedStrip::MainLr
+            && self.main_bus.lr_insert.on
+            && self.main_bus.lr_insert.fx_slot == fx_slot
+            && Self::sides_overlap(self.main_bus.lr_insert.side, side)
+        {
+            return Some(format!("Main LR ({})", self.main_bus.lr_insert.side.label()));
+        }
+        if ignore != SelectedStrip::MainMc
+            && self.main_bus.mc_insert.on
+            && self.main_bus.mc_insert.fx_slot == fx_slot
+            && Self::sides_overlap(self.main_bus.mc_insert.side, side)
+        {
+            return Some(format!("Main M/C ({})", self.main_bus.mc_insert.side.label()));
+        }
+        None
     }
 }
 
@@ -334,6 +682,7 @@ mod tests {
         let scene = Scene {
             name: "Verse".to_string(),
             notes: String::new(),
+            skip: false,
             state: Box::new(live.clone()),
         };
 
@@ -354,5 +703,97 @@ mod tests {
         assert!((live.channels[0].fader - 0.25).abs() < 1e-6);
         assert!((live.main_bus.lr_fader - 0.50).abs() < 1e-6);
         assert_eq!(live.routing.input_blocks[0], InputBlockSource::Local1_8);
+    }
+
+    #[test]
+    fn stereo_link_syncs_according_to_link_prefs() {
+        let mut state = ConsoleState::default();
+        state.stereo_link_prefs = StereoLinkPrefs {
+            preamp_ha: true,
+            delay: false,
+            eq: true,
+            dynamics: false,
+            fader_mute: true,
+        };
+        state.channels[0].preamp.gain_db = 24.0;
+        state.channels[0].preamp.delay_on = true;
+        state.channels[0].preamp.delay_ms = 12.5;
+        state.channels[0].eq.on = true;
+        state.channels[0].eq.bands[0].gain_db = 4.5;
+        state.channels[0].dynamics.on = true;
+        state.channels[0].fader = 0.80;
+        state.channels[1].preamp.delay_ms = 3.0;
+        state.channels[1].dynamics.on = false;
+
+        state.set_channel_pair_link(0, true);
+        assert!(state.channels[0].stereo_link && state.channels[1].stereo_link);
+        assert_eq!(state.channels[0].pan, -1.0);
+        assert_eq!(state.channels[1].pan, 1.0);
+        // Synced fields
+        assert!((state.channels[1].preamp.gain_db - 24.0).abs() < 1e-5);
+        assert!((state.channels[1].eq.bands[0].gain_db - 4.5).abs() < 1e-5);
+        assert!((state.channels[1].fader - 0.80).abs() < 1e-5);
+        // Unsynced fields per prefs
+        assert!((state.channels[1].preamp.delay_ms - 3.0).abs() < 1e-5);
+        assert!(!state.channels[1].dynamics.on);
+
+        // Partner edit propagates back when synced
+        state.channels[1].fader = 0.65;
+        state.sync_stereo_links_from(SelectedStrip::Input(1));
+        assert!((state.channels[0].fader - 0.65).abs() < 1e-5);
+    }
+
+    #[test]
+    fn bus_pre_config_presets_configure_all_16_buses() {
+        let mut state = ConsoleState::default();
+        state.apply_bus_pre_config(BusPreConfigPreset::Pre6Post4Sub6);
+        assert_eq!(state.channels[0].sends[0].tap, SendTapPoint::PreFader);
+        assert_eq!(state.channels[0].sends[5].tap, SendTapPoint::PreFader);
+        assert_eq!(state.channels[0].sends[6].tap, SendTapPoint::SubGroup);
+        assert_eq!(state.channels[0].sends[11].tap, SendTapPoint::SubGroup);
+        assert_eq!(state.channels[0].sends[12].tap, SendTapPoint::PostFader);
+        assert_eq!(state.channels[0].sends[15].tap, SendTapPoint::PostFader);
+        assert_eq!(state.mix_buses[6].main_st, true);
+        assert_eq!(state.mix_buses[0].main_st, false);
+    }
+
+    #[test]
+    fn scene_granular_parameter_and_channel_safes() {
+        let mut live = ConsoleState::default();
+        live.channels[0].fader = 0.25;
+        live.channels[1].fader = 0.30;
+        live.channels[1].eq.on = true;
+        live.channels[1].eq.bands[0].gain_db = 3.0;
+        live.mix_buses[0].fader = 0.40;
+        live.fx_rack.slots[2].fx_type = FxType::HallReverb;
+
+        let scene = Scene {
+            name: "Chorus".to_string(),
+            notes: String::new(),
+            skip: true,
+            state: Box::new(live.clone()),
+        };
+
+        // Mutate live
+        live.channels[0].fader = 0.85;
+        live.channels[1].fader = 0.70;
+        live.channels[1].eq.bands[0].gain_db = -5.0;
+        live.mix_buses[0].fader = 0.90;
+        live.fx_rack.slots[2].fx_type = FxType::VintageRoom;
+
+        let mut safes = RecallSafes::default();
+        safes.channels.ch_safe[0] = true; // protect all of Ch 1
+        safes.channels.bus_safe[0] = true; // protect Bus 1
+        safes.channels.fx_slot_safe[2] = true; // protect FX 3
+        safes.params.in_eq = true; // protect EQ on all inputs
+
+        scene.recall_into(&mut live, &safes);
+
+        assert!((live.channels[0].fader - 0.85).abs() < 1e-6); // Ch 1 safe
+        assert!((live.channels[1].fader - 0.30).abs() < 1e-6); // Ch 2 fader recalled
+        assert!((live.channels[1].eq.bands[0].gain_db - (-5.0)).abs() < 1e-6); // Ch 2 EQ safe
+        assert!((live.mix_buses[0].fader - 0.90).abs() < 1e-6); // Bus 1 safe
+        assert_eq!(live.fx_rack.slots[2].fx_type, FxType::VintageRoom); // FX 3 safe
+        assert!(scene.skip);
     }
 }

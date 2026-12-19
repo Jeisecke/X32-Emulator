@@ -84,11 +84,13 @@ impl MultitrackTransport {
             return;
         }
         if let Ok(mut rack) = self.rack.write() {
+            let prev_max = rack.max_len_samples as u64;
             rack.stems[slot] = Some(Arc::new(stem));
             rack.recompute_max_len();
-            if self.loop_end_samples.load(Ordering::Relaxed) == 0 {
-                self.loop_end_samples
-                    .store(rack.max_len_samples as u64, Ordering::Relaxed);
+            let new_max = rack.max_len_samples as u64;
+            let cur_end = self.loop_end_samples.load(Ordering::Relaxed);
+            if cur_end == 0 || cur_end == prev_max || cur_end > new_max {
+                self.loop_end_samples.store(new_max, Ordering::Relaxed);
             }
         }
     }
@@ -100,6 +102,53 @@ impl MultitrackTransport {
         if let Ok(mut rack) = self.rack.write() {
             rack.stems[slot] = None;
             rack.recompute_max_len();
+            let new_max = rack.max_len_samples as u64;
+            if self.loop_end_samples.load(Ordering::Relaxed) > new_max {
+                self.loop_end_samples.store(new_max, Ordering::Relaxed);
+            }
+            if self.loop_start_samples.load(Ordering::Relaxed) > new_max {
+                self.loop_start_samples.store(0, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Swaps the stems in two slots (`0..32`) atomically.
+    pub fn swap_stems(&self, a: usize, b: usize) {
+        if a >= 32 || b >= 32 || a == b {
+            return;
+        }
+        if let Ok(mut rack) = self.rack.write() {
+            rack.stems.swap(a, b);
+        }
+    }
+
+    /// Moves a stem from `from` to `to`, shifting intervening slots by 1.
+    pub fn move_stem(&self, from: usize, to: usize) {
+        if from >= 32 || to >= 32 || from == to {
+            return;
+        }
+        if let Ok(mut rack) = self.rack.write() {
+            let item = rack.stems[from].take();
+            if from < to {
+                for i in from..to {
+                    rack.stems[i] = rack.stems[i + 1].take();
+                }
+            } else {
+                for i in (to..from).rev() {
+                    rack.stems[i + 1] = rack.stems[i].take();
+                }
+            }
+            rack.stems[to] = item;
+        }
+    }
+
+    /// Reorders all 32 slots according to `order` (where `new_slot[i] = old_slot[order[i]]`).
+    pub fn reorder_stems(&self, order: &[usize; 32]) {
+        if let Ok(mut rack) = self.rack.write() {
+            let prev = rack.stems.clone();
+            for (dst, &src) in order.iter().enumerate() {
+                rack.stems[dst] = if src < 32 { prev[src].clone() } else { None };
+            }
         }
     }
 
@@ -188,10 +237,26 @@ impl MultitrackTransport {
     }
 
     pub fn set_loop_range_seconds(&self, start_s: f32, end_s: f32) {
-        let a = (start_s.max(0.0) * SAMPLE_RATE) as u64;
-        let b = (end_s.max(start_s) * SAMPLE_RATE) as u64;
+        let max_s = self.max_duration_seconds().max(0.0);
+        let a_s = start_s.clamp(0.0, max_s);
+        let min_span = if max_s > 0.1 { 0.1 } else { 0.0 };
+        let b_s = end_s.clamp((a_s + min_span).min(max_s), max_s);
+        let a = (a_s * SAMPLE_RATE) as u64;
+        let b = (b_s * SAMPLE_RATE) as u64;
         self.loop_start_samples.store(a, Ordering::Relaxed);
         self.loop_end_samples.store(b, Ordering::Relaxed);
+    }
+
+    pub fn reset_loop_range(&self) {
+        let max_s = self.max_duration_seconds().max(0.0);
+        self.loop_start_samples.store(0, Ordering::Relaxed);
+        self.loop_end_samples
+            .store((max_s * SAMPLE_RATE) as u64, Ordering::Relaxed);
+    }
+
+    pub fn seek_to_loop_start(&self) {
+        let a = self.loop_start_samples.load(Ordering::Relaxed);
+        self.position_samples.store(a, Ordering::Relaxed);
     }
 }
 

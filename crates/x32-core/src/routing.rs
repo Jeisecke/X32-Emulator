@@ -135,6 +135,7 @@ pub enum OutputSource {
     Off,
     MainL,
     MainR,
+    MainLR,
     MainMC,
     MixBus(usize),
     Matrix(usize),
@@ -149,6 +150,7 @@ impl OutputSource {
             Self::Off => "Off".to_string(),
             Self::MainL => "Main L".to_string(),
             Self::MainR => "Main R".to_string(),
+            Self::MainLR => "Main L+R".to_string(),
             Self::MainMC => "Main M/C".to_string(),
             Self::MixBus(i) => format!("MixBus {:02}", i + 1),
             Self::Matrix(i) => format!("Matrix {}", i + 1),
@@ -164,6 +166,7 @@ impl OutputSource {
             Self::Off,
             Self::MainL,
             Self::MainR,
+            Self::MainLR,
             Self::MainMC,
             Self::MonitorL,
             Self::MonitorR,
@@ -485,6 +488,138 @@ impl OscillatorType {
     }
 }
 
+/// Monitor bus source selector when no Solo is active (X32 Manual p. 58).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum MonitorSource {
+    Off,
+    #[default]
+    LrBus,
+    LrPlusMc,
+    LrPfl,
+    LrAfl,
+    Aux56,
+    Aux78,
+}
+
+impl MonitorSource {
+    pub const ALL: [Self; 7] = [
+        Self::Off,
+        Self::LrBus,
+        Self::LrPlusMc,
+        Self::LrPfl,
+        Self::LrAfl,
+        Self::Aux56,
+        Self::Aux78,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::LrBus => "LR Bus",
+            Self::LrPlusMc => "LR + M/C",
+            Self::LrPfl => "LR PFL",
+            Self::LrAfl => "LR AFL",
+            Self::Aux56 => "Aux 5/6",
+            Self::Aux78 => "Aux 7/8 (USB)",
+        }
+    }
+}
+
+/// Stereo source pair for the X32 USB 2-Track Recorder (Manual p. 60-61).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UsbRecSource {
+    #[default]
+    MainLrPost,
+    MainLrPre,
+    MixBusPair(usize),
+    MatrixPair(usize),
+}
+
+impl UsbRecSource {
+    pub fn label(self) -> String {
+        match self {
+            Self::MainLrPost => "Main L/R (Post)".to_string(),
+            Self::MainLrPre => "Main L/R (Pre)".to_string(),
+            Self::MixBusPair(p) => format!("Bus {}/{}", p * 2 + 1, p * 2 + 2),
+            Self::MatrixPair(p) => format!("Matrix {}/{}", p * 2 + 1, p * 2 + 2),
+        }
+    }
+
+    pub fn all_options() -> Vec<Self> {
+        let mut v = vec![Self::MainLrPost, Self::MainLrPre];
+        for p in 0..8 {
+            v.push(Self::MixBusPair(p));
+        }
+        for p in 0..3 {
+            v.push(Self::MatrixPair(p));
+        }
+        v
+    }
+}
+
+/// USB 2-Track Recorder configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsbRecConfig {
+    pub source: UsbRecSource,
+    pub trim_db: f32,
+    pub pre_fader: bool,
+}
+
+impl Default for UsbRecConfig {
+    fn default() -> Self {
+        Self {
+            source: UsbRecSource::MainLrPost,
+            trim_db: 0.0,
+            pre_fader: false,
+        }
+    }
+}
+
+/// Talkback A/B routing and behavior configuration (Manual p. 59).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TalkbackConfig {
+    pub internal_mic: bool,
+    pub gain_db: f32,
+    pub auto_dim: bool,
+    pub talk_a_on: bool,
+    pub talk_a_latch: bool,
+    /// Bits 0..15 = MixBus 1..16, Bit 16 = Main LR, Bit 17 = Main M/C
+    pub talk_a_dest_mask: u32,
+    pub talk_b_on: bool,
+    pub talk_b_latch: bool,
+    /// Bits 0..15 = MixBus 1..16, Bit 16 = Main LR, Bit 17 = Main M/C
+    pub talk_b_dest_mask: u32,
+}
+
+impl Default for TalkbackConfig {
+    fn default() -> Self {
+        Self {
+            internal_mic: true,
+            gain_db: 18.0,
+            auto_dim: true,
+            talk_a_on: false,
+            talk_a_latch: false,
+            talk_a_dest_mask: 0x00FF,
+            talk_b_on: false,
+            talk_b_latch: false,
+            talk_b_dest_mask: 1 << 16,
+        }
+    }
+}
+
+fn default_mon_delay_ms() -> f32 {
+    0.3
+}
+fn default_aux_solo_mode() -> SoloMode {
+    SoloMode::Pfl
+}
+fn default_true_routing() -> bool {
+    true
+}
+fn default_osc_alt_hz() -> f32 {
+    100.0
+}
+
 /// Monitor / Solo & Oscillator section configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MonitorConfig {
@@ -500,6 +635,32 @@ pub struct MonitorConfig {
     pub osc_freq_hz: f32,
     pub osc_level_db: f32,
     pub osc_dest: OutputSource,
+    #[serde(default)]
+    pub monitor_source: MonitorSource,
+    #[serde(default)]
+    pub source_trim_db: f32,
+    #[serde(default)]
+    pub monitor_delay_on: bool,
+    #[serde(default = "default_mon_delay_ms")]
+    pub monitor_delay_ms: f32,
+    #[serde(default = "default_aux_solo_mode")]
+    pub aux_solo_mode: SoloMode,
+    #[serde(default)]
+    pub solo_follows_select: bool,
+    #[serde(default)]
+    pub select_follows_solo: bool,
+    #[serde(default = "default_true_routing")]
+    pub dca_group_afl: bool,
+    #[serde(default)]
+    pub use_master_fader: bool,
+    #[serde(default)]
+    pub talkback: TalkbackConfig,
+    #[serde(default = "default_osc_alt_hz")]
+    pub osc_freq_alt_hz: f32,
+    #[serde(default)]
+    pub osc_use_alt: bool,
+    #[serde(default)]
+    pub usb_rec: UsbRecConfig,
 }
 
 impl Default for MonitorConfig {
@@ -517,6 +678,19 @@ impl Default for MonitorConfig {
             osc_freq_hz: 1000.0,
             osc_level_db: -20.0,
             osc_dest: OutputSource::MainL,
+            monitor_source: MonitorSource::LrBus,
+            source_trim_db: 0.0,
+            monitor_delay_on: false,
+            monitor_delay_ms: 0.3,
+            aux_solo_mode: SoloMode::Pfl,
+            solo_follows_select: false,
+            select_follows_solo: false,
+            dca_group_afl: true,
+            use_master_fader: false,
+            talkback: TalkbackConfig::default(),
+            osc_freq_alt_hz: 100.0,
+            osc_use_alt: false,
+            usb_rec: UsbRecConfig::default(),
         }
     }
 }

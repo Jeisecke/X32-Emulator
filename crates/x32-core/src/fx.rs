@@ -44,7 +44,7 @@ impl FxCategory {
     }
 }
 
-/// Supported X32 Effect Rack algorithms (32 active FX + Bypass).
+/// Supported X32 Effect Rack algorithms (40 active FX + Bypass).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FxType {
     // Reverbs
@@ -54,11 +54,16 @@ pub enum FxType {
     VintageRoom,
     Ambience,
     GatedReverb,
-    // Delays
+    ReverseReverb,
+    // Delays & Combo FX
     StereoDelay,
     ThreeTapDelay,
     ModulationDelay,
     DelayChamber,
+    ChorusChamber,
+    FlangerChamber,
+    DelayChorus,
+    DelayFlanger,
     // Modulation & Pitch
     VintageChorus,
     StereoFlanger,
@@ -92,17 +97,22 @@ pub enum FxType {
 }
 
 impl FxType {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 41] = [
         Self::HallReverb,
         Self::VintageReverb,
         Self::PlateReverb,
         Self::VintageRoom,
         Self::Ambience,
         Self::GatedReverb,
+        Self::ReverseReverb,
         Self::StereoDelay,
         Self::ThreeTapDelay,
         Self::ModulationDelay,
         Self::DelayChamber,
+        Self::ChorusChamber,
+        Self::FlangerChamber,
+        Self::DelayChorus,
+        Self::DelayFlanger,
         Self::VintageChorus,
         Self::StereoFlanger,
         Self::StereoPhaser,
@@ -131,17 +141,22 @@ impl FxType {
         Self::Bypass,
     ];
 
-    pub const SHORT_LABELS: [&'static str; 36] = [
+    pub const SHORT_LABELS: [&'static str; 41] = [
         "Hall",
         "VintRev",
         "Plate",
         "VintRm",
         "Ambience",
         "GatedRv",
+        "RevRev",
         "StDelay",
         "3TapDly",
         "ModDly",
         "DlyChmb",
+        "ChoChmb",
+        "FlgChmb",
+        "DlyCho",
+        "DlyFlg",
         "DimCho",
         "Flanger",
         "Phaser",
@@ -177,11 +192,16 @@ impl FxType {
             | Self::PlateReverb
             | Self::VintageRoom
             | Self::Ambience
-            | Self::GatedReverb => FxCategory::Reverb,
+            | Self::GatedReverb
+            | Self::ReverseReverb => FxCategory::Reverb,
             Self::StereoDelay
             | Self::ThreeTapDelay
             | Self::ModulationDelay
-            | Self::DelayChamber => FxCategory::Delay,
+            | Self::DelayChamber
+            | Self::ChorusChamber
+            | Self::FlangerChamber
+            | Self::DelayChorus
+            | Self::DelayFlanger => FxCategory::Delay,
             Self::VintageChorus
             | Self::StereoFlanger
             | Self::StereoPhaser
@@ -219,10 +239,15 @@ impl FxType {
             Self::VintageRoom => "Vintage Room (Quantec)",
             Self::Ambience => "Ambience",
             Self::GatedReverb => "Gated Reverb",
+            Self::ReverseReverb => "Reverse Reverb (480L)",
             Self::StereoDelay => "Stereo Delay",
             Self::ThreeTapDelay => "3-Tap Delay",
             Self::ModulationDelay => "Modulation Delay",
             Self::DelayChamber => "Delay + Chamber",
+            Self::ChorusChamber => "Chorus + Chamber",
+            Self::FlangerChamber => "Flanger + Chamber",
+            Self::DelayChorus => "Delay + Chorus",
+            Self::DelayFlanger => "Delay + Flanger",
             Self::VintageChorus => "Dimensional Chorus",
             Self::StereoFlanger => "Stereo Flanger",
             Self::StereoPhaser => "Stereo Phaser",
@@ -269,12 +294,40 @@ impl FxType {
                 | Self::VintageRoom
                 | Self::Ambience
                 | Self::GatedReverb
+                | Self::ReverseReverb
                 | Self::StereoDelay
                 | Self::ThreeTapDelay
                 | Self::ModulationDelay
                 | Self::DelayChamber
+                | Self::ChorusChamber
+                | Self::FlangerChamber
+                | Self::DelayChorus
+                | Self::DelayFlanger
                 | Self::VintageChorus
                 | Self::StereoPitch
+        )
+    }
+
+    /// Returns true if this effect supports independent Dual Mono (Side A / Side B) insertion on two channels.
+    pub fn is_dual_capable(self) -> bool {
+        matches!(
+            self,
+            Self::DualGeq31
+                | Self::TruEq31
+                | Self::SubOctaver
+                | Self::WaveDesigner
+                | Self::SoundMaxer
+                | Self::TubeStage
+                | Self::DeEsser
+                | Self::XtecEq1
+                | Self::XtecEq5
+                | Self::LeisureComp
+                | Self::UltimoComp
+                | Self::FairComp
+                | Self::GuitarAmp
+                | Self::StereoEnhancer
+                | Self::StereoExciter
+                | Self::StereoImager
         )
     }
 }
@@ -417,6 +470,78 @@ fn default_zero_f32_5() -> [f32; 5] {
 }
 fn default_false_5() -> [bool; 5] {
     [false; 5]
+}
+fn default_sixty() -> f32 {
+    60.0
+}
+fn default_seventy() -> f32 {
+    70.0
+}
+fn default_eighty() -> f32 {
+    80.0
+}
+fn default_fifteen() -> f32 {
+    15.0
+}
+fn default_two_hundred() -> f32 {
+    200.0
+}
+fn default_one_eighty() -> f32 {
+    180.0
+}
+fn default_twelve_k() -> f32 {
+    12000.0
+}
+fn default_six_k() -> f32 {
+    6000.0
+}
+fn default_five_u8() -> u8 {
+    5
+}
+fn default_six_mod_u8() -> u8 {
+    6
+}
+fn default_zero_three_two() -> f32 {
+    0.32
+}
+fn default_zero_seven() -> f32 {
+    0.7
+}
+fn default_zero_seven_five() -> f32 {
+    0.75
+}
+fn default_neg_zero_seven() -> f32 {
+    -0.7
+}
+fn default_eight() -> f32 {
+    8.0
+}
+fn default_ninety() -> f32 {
+    90.0
+}
+fn default_sixteen_k() -> f32 {
+    16000.0
+}
+fn default_rotary_lo() -> f32 {
+    0.7
+}
+fn default_rotary_hi() -> f32 {
+    6.2
+}
+fn default_exc_tune() -> f32 {
+    3500.0
+}
+fn default_exc_harmonics() -> f32 {
+    45.0
+}
+fn default_one_k() -> f32 {
+    1000.0
+}
+fn default_one_fifty() -> f32 {
+    150.0
+}
+fn default_dly_tap_gain() -> f32 {
+    0.7
 }
 
 /// Parameters for one of the 8 stereo FX slots.
@@ -709,6 +834,170 @@ pub struct FxSlot {
     pub wd_sustain_b: f32,
     #[serde(default)]
     pub wd_gain_b: f32,
+
+    // Manual-exact Reverb parameters (Hall, Plate, Ambience, Gated, Reverse)
+    #[serde(default = "default_sixty")]
+    pub rev_diff: f32,
+    #[serde(default = "default_hundred")]
+    pub rev_shape: f32,
+    #[serde(default = "default_one")]
+    pub rev_bass_mult: f32,
+    #[serde(default = "default_two_hundred")]
+    pub rev_xover_hz: f32,
+    #[serde(default = "default_thirty_five")]
+    pub rev_mod_speed: f32,
+    #[serde(default = "default_twelve_k")]
+    pub rev_hi_cut_hz: f32,
+    #[serde(default)]
+    pub rev_level_db: f32,
+    #[serde(default = "default_fifty")]
+    pub rev_tail_gain: f32,
+    #[serde(default = "default_fifteen")]
+    pub rev_attack_ms: f32,
+    #[serde(default = "default_seventy")]
+    pub rev_density: f32,
+    #[serde(default = "default_twenty_five")]
+    pub rev_spread: f32,
+    #[serde(default = "default_one_eighty")]
+    pub rev_rise_ms: f32,
+    #[serde(default = "default_six_k")]
+    pub rev_hi_shelf_hz: f32,
+    #[serde(default)]
+    pub rev_hi_shelf_db: f32,
+
+    // Manual-exact Delay & Combo FX parameters
+    #[serde(default)]
+    pub dly_mode: u8, // 0=ST, 1=X, 2=M
+    #[serde(default = "default_five_u8")]
+    pub dly_factor_l_idx: u8,
+    #[serde(default = "default_five_u8")]
+    pub dly_factor_r_idx: u8,
+    #[serde(default)]
+    pub dly_offset_lr_ms: f32,
+    #[serde(default = "default_eighty")]
+    pub dly_lo_cut_hz: f32,
+    #[serde(default = "default_hundred")]
+    pub dly_feed_lo_cut_hz: f32,
+    #[serde(default = "default_six_k")]
+    pub dly_feed_hi_cut_hz: f32,
+    #[serde(default = "default_zero_three_two")]
+    pub dly_feed_r: f32,
+    #[serde(default)]
+    pub dly_pattern_idx: u8,
+    #[serde(default = "default_half")]
+    pub dly_tap_a_factor: f32,
+    #[serde(default = "default_dly_tap_gain")]
+    pub dly_tap_a_gain: f32,
+    #[serde(default = "default_neg_zero_seven")]
+    pub dly_tap_a_pan: f32,
+    #[serde(default = "default_zero_seven_five")]
+    pub dly_tap_b_factor: f32,
+    #[serde(default = "default_zero_seven")]
+    pub dly_tap_b_gain: f32,
+    #[serde(default = "default_zero_seven")]
+    pub dly_tap_b_pan: f32,
+    #[serde(default = "default_one")]
+    pub dly_base_gain: f32,
+    #[serde(default)]
+    pub dly_base_pan: f32,
+    #[serde(default)]
+    pub dly_mono: bool,
+    #[serde(default)]
+    pub dly_dry: f32,
+    #[serde(default)]
+    pub combo_balance: f32,
+
+    // Manual-exact Modulation / Pitch / MoodFilter / Rotary / Exciter / Imager / DeEsser parameters
+    #[serde(default = "default_fifty")]
+    pub mod_width_l: f32,
+    #[serde(default = "default_fifty")]
+    pub mod_width_r: f32,
+    #[serde(default = "default_eight")]
+    pub mod_delay_l: f32,
+    #[serde(default = "default_eight")]
+    pub mod_delay_r: f32,
+    #[serde(default = "default_ninety")]
+    pub mod_phase_deg: f32,
+    #[serde(default)]
+    pub mod_wave_idx: u8,
+    #[serde(default = "default_sixty")]
+    pub mod_spread: f32,
+    #[serde(default = "default_forty")]
+    pub mod_lo_cut_hz: f32,
+    #[serde(default = "default_sixteen_k")]
+    pub mod_hi_cut_hz: f32,
+    #[serde(default = "default_six_mod_u8")]
+    pub mod_stages: u8,
+    #[serde(default)]
+    pub mod_env_mod: f32,
+    #[serde(default)]
+    pub mod_env_spd: f32,
+    #[serde(default = "default_twenty_five")]
+    pub mod_attack_ms: f32,
+    #[serde(default = "default_twenty")]
+    pub mod_hold_ms: f32,
+    #[serde(default = "default_one_fifty")]
+    pub mod_release_ms: f32,
+    #[serde(default = "default_true")]
+    pub mod_4pole: bool,
+    #[serde(default)]
+    pub mod_filter_mode: u8, // 0=LP, 1=HP, 2=BP, 3=Notch
+    #[serde(default = "default_rotary_lo")]
+    pub rotary_lo_speed: f32,
+    #[serde(default = "default_rotary_hi")]
+    pub rotary_hi_speed: f32,
+    #[serde(default = "default_fifty")]
+    pub rotary_accel: f32,
+    #[serde(default = "default_forty")]
+    pub rotary_distance: f32,
+    #[serde(default)]
+    pub rotary_balance: f32,
+    #[serde(default)]
+    pub rotary_stop: bool,
+    #[serde(default)]
+    pub rotary_fast: bool,
+    #[serde(default)]
+    pub pitch_delay_ms: f32,
+    #[serde(default = "default_exc_tune")]
+    pub exc_tune_hz: f32,
+    #[serde(default = "default_forty")]
+    pub exc_peak: f32,
+    #[serde(default = "default_thirty")]
+    pub exc_zero_fill: f32,
+    #[serde(default)]
+    pub exc_timbre: f32,
+    #[serde(default = "default_exc_harmonics")]
+    pub exc_harmonics: f32,
+    #[serde(default)]
+    pub exc_solo: bool,
+    #[serde(default)]
+    pub img_mono_pan: f32,
+    #[serde(default)]
+    pub img_stereo_pan: f32,
+    #[serde(default)]
+    pub img_shv_gain: f32,
+    #[serde(default = "default_one_k")]
+    pub img_shv_freq: f32,
+    #[serde(default = "default_one")]
+    pub img_shv_q: f32,
+    #[serde(default)]
+    pub deess_male_a: bool,
+    #[serde(default)]
+    pub deess_male_b: bool,
+    #[serde(default = "default_thirty_five")]
+    pub deess_lo_a: f32,
+    #[serde(default = "default_thirty_five")]
+    pub deess_hi_a: f32,
+    #[serde(default = "default_thirty_five")]
+    pub deess_lo_b: f32,
+    #[serde(default = "default_thirty_five")]
+    pub deess_hi_b: f32,
+
+    // GEQ / TruEQ Master Gain (Manual p. 25)
+    #[serde(default)]
+    pub geq_master_gain_a_db: f32,
+    #[serde(default)]
+    pub geq_master_gain_b_db: f32,
 }
 
 impl FxSlot {
@@ -861,9 +1150,95 @@ impl FxSlot {
             wd_attack_b: 0.0,
             wd_sustain_b: 0.0,
             wd_gain_b: 0.0,
+            rev_diff: 60.0,
+            rev_shape: 100.0,
+            rev_bass_mult: 1.0,
+            rev_xover_hz: 200.0,
+            rev_mod_speed: 35.0,
+            rev_hi_cut_hz: 12000.0,
+            rev_level_db: 0.0,
+            rev_tail_gain: 50.0,
+            rev_attack_ms: 15.0,
+            rev_density: 70.0,
+            rev_spread: 25.0,
+            rev_rise_ms: 180.0,
+            rev_hi_shelf_hz: 6000.0,
+            rev_hi_shelf_db: 0.0,
+            dly_mode: 0,
+            dly_factor_l_idx: 5,
+            dly_factor_r_idx: 5,
+            dly_offset_lr_ms: 0.0,
+            dly_lo_cut_hz: 80.0,
+            dly_feed_lo_cut_hz: 100.0,
+            dly_feed_hi_cut_hz: 6000.0,
+            dly_feed_r: 0.32,
+            dly_pattern_idx: 0,
+            dly_tap_a_factor: 0.5,
+            dly_tap_a_gain: 0.7,
+            dly_tap_a_pan: -0.7,
+            dly_tap_b_factor: 0.75,
+            dly_tap_b_gain: 0.7,
+            dly_tap_b_pan: 0.7,
+            dly_base_gain: 1.0,
+            dly_base_pan: 0.0,
+            dly_mono: false,
+            dly_dry: 0.0,
+            combo_balance: 0.0,
+            mod_width_l: 50.0,
+            mod_width_r: 50.0,
+            mod_delay_l: 8.0,
+            mod_delay_r: 8.0,
+            mod_phase_deg: 90.0,
+            mod_wave_idx: 0,
+            mod_spread: 60.0,
+            mod_lo_cut_hz: 40.0,
+            mod_hi_cut_hz: 16000.0,
+            mod_stages: 6,
+            mod_env_mod: 0.0,
+            mod_env_spd: 0.0,
+            mod_attack_ms: 25.0,
+            mod_hold_ms: 20.0,
+            mod_release_ms: 150.0,
+            mod_4pole: true,
+            mod_filter_mode: 0,
+            rotary_lo_speed: 0.7,
+            rotary_hi_speed: 6.2,
+            rotary_accel: 50.0,
+            rotary_distance: 40.0,
+            rotary_balance: 0.0,
+            rotary_stop: false,
+            rotary_fast: false,
+            pitch_delay_ms: 0.0,
+            exc_tune_hz: 3500.0,
+            exc_peak: 40.0,
+            exc_zero_fill: 30.0,
+            exc_timbre: 0.0,
+            exc_harmonics: 45.0,
+            exc_solo: false,
+            img_mono_pan: 0.0,
+            img_stereo_pan: 0.0,
+            img_shv_gain: 0.0,
+            img_shv_freq: 1000.0,
+            img_shv_q: 1.0,
+            deess_male_a: false,
+            deess_male_b: false,
+            deess_lo_a: 35.0,
+            deess_hi_a: 35.0,
+            deess_lo_b: 35.0,
+            deess_hi_b: 35.0,
+            geq_master_gain_a_db: 0.0,
+            geq_master_gain_b_db: 0.0,
         }
     }
 }
+
+/// Rhythmic delay factor multipliers used by X32 Stereo Delay (`FACTOR L/R`).
+pub const DLY_FACTOR_MULTS: [f32; 10] = [
+    0.25, 0.375, 0.5, 0.667, 0.75, 1.0, 1.333, 1.5, 2.0, 3.0,
+];
+pub const DLY_FACTOR_LABELS: [&str; 10] = [
+    "1/4", "3/8", "1/2", "2/3", "3/4", "1", "4/3", "3/2", "2", "3",
+];
 
 /// Complete 8-slot X32 FX Rack.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

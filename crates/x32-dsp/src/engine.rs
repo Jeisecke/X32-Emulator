@@ -2,10 +2,11 @@ use std::f32::consts::PI;
 
 use crossbeam_channel::{Receiver, Sender};
 use x32_core::{
-    db_to_linear, fader_to_linear, linear_to_db, AuxInRemap, ConsoleCommand, ConsoleState, EqMode,
-    FxSource, InputBlockSource, JackId, KeySource, ListenPoint, MeterSnapshot, MicType,
-    OscillatorType, OutputAssignment, OutputSource, OutputTap, PatchbayState, SelectedStrip,
-    SendTapPoint, SoloMode, XlrOutBlockSource,
+    db_to_linear, fader_to_linear, linear_to_db, AuxInRemap, ChannelSource, ConsoleCommand,
+    ConsoleState, EqMode, FxSource, InputBlockSource, InsertConfig, InsertSide, JackId, KeySource,
+    ListenPoint, MeterSnapshot, MicType, MonitorSource, OscillatorType, OutputAssignment,
+    OutputSource, OutputTap, PatchbayState, SelectedStrip, SendTapPoint, SoloMode, UsbRecSource,
+    XlrOutBlockSource,
 };
 
 use crate::biquad::Biquad;
@@ -31,11 +32,28 @@ impl MultitrackFrameProvider for SilentProvider {
     }
 }
 
+/// Optional hook for zero-allocation USB 2-Track stereo WAV recording & playback on Aux 7/8.
+pub trait UsbTapeHook: Send + 'static {
+    fn on_record_block(&mut self, l: &[f32; BLOCK_SIZE], r: &[f32; BLOCK_SIZE]);
+    fn fill_playback_block(&mut self, l: &mut [f32; BLOCK_SIZE], r: &mut [f32; BLOCK_SIZE]) -> bool;
+}
+
 #[inline]
 fn equal_power_pan(pan: f32) -> (f32, f32) {
     let l = ((1.0 - pan) * 0.5).clamp(0.0, 1.0).sqrt();
     let r = ((1.0 + pan) * 0.5).clamp(0.0, 1.0).sqrt();
     (l, r)
+}
+
+#[inline]
+fn lcr_pan(pan: f32) -> (f32, f32, f32) {
+    if pan <= 0.0 {
+        let t = (pan + 1.0).clamp(0.0, 1.0);
+        ((1.0 - t).sqrt(), t.sqrt(), 0.0)
+    } else {
+        let t = pan.clamp(0.0, 1.0);
+        (0.0, (1.0 - t).sqrt(), t.sqrt())
+    }
 }
 
 #[inline]
@@ -116,6 +134,13 @@ impl Default for BusDsp {
     }
 }
 
+fn box_zero_buf<const N: usize>() -> Box<[[f32; BLOCK_SIZE]; N]> {
+    vec![[0.0_f32; BLOCK_SIZE]; N]
+        .into_boxed_slice()
+        .try_into()
+        .unwrap_or_else(|_| unreachable!())
+}
+
 /// Real-time 48 kHz X32 Compact DSP engine.
 pub struct DspEngine {
     sample_rate: f32,
@@ -138,10 +163,14 @@ pub struct DspEngine {
 
     rta: RtaAnalyzer,
     osc_phase: f32,
+    tb_phase: f32,
     noise_lfsr: u32,
     pink_b: [f32; 3],
     feedback_phase: f32,
     feedback_env: f32,
+    mon_delay_l: DelayLine,
+    mon_delay_r: DelayLine,
+    usb_tape: Option<Box<dyn UsbTapeHook>>,
 
     // Pre-resolved patchbay & routing cache (rebuilt only on routing/patchbay changes)
     routing_dirty: bool,
@@ -162,11 +191,12 @@ pub struct DspEngine {
     matrix_silent_blocks: [u16; 6],
     fx_silent_blocks: [u16; 4],
 
-    // Pre-allocated scratch buffers (zero heap allocations in audio callback)
-    stage_stems: [[f32; BLOCK_SIZE]; 32],
-    ch_post_buf: [[f32; BLOCK_SIZE]; 32],
-    bus_buf: [[f32; BLOCK_SIZE]; 16],
-    bus_pre_buf: [[f32; BLOCK_SIZE]; 16],
+    // Pre-allocated heap scratch buffers (zero heap allocations in audio callback; keeps struct small on stack)
+    stage_stems: Box<[[f32; BLOCK_SIZE]; 32]>,
+    ch_post_buf: Box<[[f32; BLOCK_SIZE]; 32]>,
+    bus_buf: Box<[[f32; BLOCK_SIZE]; 16]>,
+    prev_bus_buf: Box<[[f32; BLOCK_SIZE]; 16]>,
+    bus_pre_buf: Box<[[f32; BLOCK_SIZE]; 16]>,
     matrix_buf: [[f32; BLOCK_SIZE]; 6],
     main_l_buf: [f32; BLOCK_SIZE],
     main_r_buf: [f32; BLOCK_SIZE],
@@ -177,9 +207,16 @@ pub struct DspEngine {
     solo_r_buf: [f32; BLOCK_SIZE],
     fx_rtn_l: [[f32; BLOCK_SIZE]; 4],
     fx_rtn_r: [[f32; BLOCK_SIZE]; 4],
-    out16_buf: [[f32; BLOCK_SIZE]; 16],
-    p16_buf: [[f32; BLOCK_SIZE]; 16],
-    xlr_out_buf: [[f32; BLOCK_SIZE]; 8],
+    out16_buf: Box<[[f32; BLOCK_SIZE]; 16]>,
+    aux_out_buf: [[f32; BLOCK_SIZE]; 6],
+    p16_buf: Box<[[f32; BLOCK_SIZE]; 16]>,
+    xlr_out_buf: Box<[[f32; BLOCK_SIZE]; 8]>,
+    aux_post_buf: Box<[[f32; BLOCK_SIZE]; 8]>,
+    key_solo_buf: [f32; BLOCK_SIZE],
+    usb_play_l: [f32; BLOCK_SIZE],
+    usb_play_r: [f32; BLOCK_SIZE],
+    usb_rec_l: [f32; BLOCK_SIZE],
+    usb_rec_r: [f32; BLOCK_SIZE],
 
     meters: MeterSnapshot,
     meter_emit_counter: usize,
@@ -219,10 +256,14 @@ impl DspEngine {
                 .collect(),
             rta: RtaAnalyzer::new(),
             osc_phase: 0.0,
+            tb_phase: 0.0,
             noise_lfsr: 0x1234_5678,
             pink_b: [0.0; 3],
             feedback_phase: 0.0,
             feedback_env: 0.0,
+            mon_delay_l: DelayLine::new((0.55 * sr) as usize + 16),
+            mon_delay_r: DelayLine::new((0.55 * sr) as usize + 16),
+            usb_tape: None,
             routing_dirty: true,
             usb_connected: false,
             local_in_stem: [None; 16],
@@ -238,10 +279,11 @@ impl DspEngine {
             bus_silent_blocks: [0; 16],
             matrix_silent_blocks: [0; 6],
             fx_silent_blocks: [0; 4],
-            stage_stems: [[0.0; BLOCK_SIZE]; 32],
-            ch_post_buf: [[0.0; BLOCK_SIZE]; 32],
-            bus_buf: [[0.0; BLOCK_SIZE]; 16],
-            bus_pre_buf: [[0.0; BLOCK_SIZE]; 16],
+            stage_stems: box_zero_buf::<32>(),
+            ch_post_buf: box_zero_buf::<32>(),
+            bus_buf: box_zero_buf::<16>(),
+            prev_bus_buf: box_zero_buf::<16>(),
+            bus_pre_buf: box_zero_buf::<16>(),
             matrix_buf: [[0.0; BLOCK_SIZE]; 6],
             main_l_buf: [0.0; BLOCK_SIZE],
             main_r_buf: [0.0; BLOCK_SIZE],
@@ -252,9 +294,16 @@ impl DspEngine {
             solo_r_buf: [0.0; BLOCK_SIZE],
             fx_rtn_l: [[0.0; BLOCK_SIZE]; 4],
             fx_rtn_r: [[0.0; BLOCK_SIZE]; 4],
-            out16_buf: [[0.0; BLOCK_SIZE]; 16],
-            p16_buf: [[0.0; BLOCK_SIZE]; 16],
-            xlr_out_buf: [[0.0; BLOCK_SIZE]; 8],
+            out16_buf: box_zero_buf::<16>(),
+            aux_out_buf: [[0.0; BLOCK_SIZE]; 6],
+            p16_buf: box_zero_buf::<16>(),
+            xlr_out_buf: box_zero_buf::<8>(),
+            aux_post_buf: box_zero_buf::<8>(),
+            key_solo_buf: [0.0; BLOCK_SIZE],
+            usb_play_l: [0.0; BLOCK_SIZE],
+            usb_play_r: [0.0; BLOCK_SIZE],
+            usb_rec_l: [0.0; BLOCK_SIZE],
+            usb_rec_r: [0.0; BLOCK_SIZE],
             meters: MeterSnapshot::default(),
             meter_emit_counter: 0,
             fx_block_in_peak: [[0.0; 2]; 8],
@@ -274,6 +323,10 @@ impl DspEngine {
 
     pub fn last_meters(&self) -> &MeterSnapshot {
         &self.meters
+    }
+
+    pub fn set_usb_tape_hook(&mut self, hook: Box<dyn UsbTapeHook>) {
+        self.usb_tape = Some(hook);
     }
 
     fn drain_commands(&mut self) {
@@ -404,7 +457,12 @@ impl DspEngine {
         let amp = db_to_linear(self.console.monitor.osc_level_db.clamp(-60.0, -3.0));
         match self.console.monitor.osc_type {
             OscillatorType::Sine => {
-                let freq = self.console.monitor.osc_freq_hz.clamp(20.0, 20000.0);
+                let freq = if self.console.monitor.osc_use_alt {
+                    self.console.monitor.osc_freq_alt_hz
+                } else {
+                    self.console.monitor.osc_freq_hz
+                }
+                .clamp(20.0, 20000.0);
                 self.osc_phase += 2.0 * PI * freq / self.sample_rate;
                 if self.osc_phase > 2.0 * PI {
                     self.osc_phase -= 2.0 * PI;
@@ -445,10 +503,10 @@ impl DspEngine {
         provider.fill_stage_block(&mut self.stage_stems);
 
         // Clear accumulators
-        for b in &mut self.bus_buf {
+        for b in self.bus_buf.iter_mut() {
             b.fill(0.0);
         }
-        for b in &mut self.bus_pre_buf {
+        for b in self.bus_pre_buf.iter_mut() {
             b.fill(0.0);
         }
         for m in &mut self.matrix_buf {
@@ -459,8 +517,23 @@ impl DspEngine {
         self.main_mc_buf.fill(0.0);
         self.solo_l_buf.fill(0.0);
         self.solo_r_buf.fill(0.0);
+        self.key_solo_buf.fill(0.0);
 
         let any_solo = self.console.any_solo_active();
+        let mut any_key_solo = false;
+        let lcr_mode = self.console.lcr_pan_mode;
+        let dca_solo_mask: u8 = self
+            .console
+            .dcas
+            .iter()
+            .enumerate()
+            .fold(0u8, |acc, (idx, d)| if d.solo { acc | (1 << idx) } else { acc });
+        let dca_afl = self.console.monitor.dca_group_afl;
+        let usb_playing = if let Some(hook) = self.usb_tape.as_mut() {
+            hook.fill_playback_block(&mut self.usb_play_l, &mut self.usb_play_r)
+        } else {
+            false
+        };
 
         // Compute per-stem peaks once per block (also drives fast-path silence skip)
         let mut stem_peak = [0.0_f32; 32];
@@ -493,8 +566,19 @@ impl DspEngine {
                 && self.console.selected == SelectedStrip::Input(ch_idx);
             let ext_gate_key = ch.gate.on && ch.gate.key_source != KeySource::SelfCh;
             let ext_comp_key = ch.dynamics.on && ch.dynamics.key_source != KeySource::SelfCh;
+            let src_override = ch.source_override;
+            let has_override = src_override != ChannelSource::BlockDefault;
+            let has_key_solo = ch.gate.key_solo || ch.dynamics.key_solo;
 
-            if has_input || ch.preamp.delay_on || ch.insert.on || ext_gate_key || ext_comp_key || is_rta_selected {
+            if has_input
+                || has_override
+                || has_key_solo
+                || ch.preamp.delay_on
+                || ch.insert.on
+                || ext_gate_key
+                || ext_comp_key
+                || is_rta_selected
+            {
                 self.ch_silent_blocks[ch_idx] = 0;
             } else if self.ch_silent_blocks[ch_idx] >= 8 {
                 self.ch_post_buf[ch_idx].fill(0.0);
@@ -533,22 +617,21 @@ impl DspEngine {
                 fader_to_linear(ch.fader) * self.console.dca_gain_linear(ch.dca_mask)
             };
             let (pan_l, pan_r) = equal_power_pan(ch.pan);
+            let (lcr_l, lcr_c, lcr_r) = if lcr_mode {
+                lcr_pan(ch.pan)
+            } else {
+                (0.0, 0.0, 0.0)
+            };
             let main_st = ch.main_st;
             let main_mono = ch.main_mono;
             let mono_lin = fader_to_linear(ch.mono_level);
             let solo = ch.solo;
+            let dca_soloed = (ch.dca_mask & dca_solo_mask) != 0;
             let solo_afl = self.console.monitor.channel_solo_mode == SoloMode::Afl;
             let post_eq_dyn = ch.dynamics.post_eq;
-            let insert_fx_idx = if ch.insert.on && ch.insert.fx_slot < 8 {
-                let fx_i = ch.insert.fx_slot;
-                if self.console.fx_rack.slots[fx_i].insert_mode {
-                    Some(fx_i)
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
+            let insert_cfg = active_insert(&ch.insert, &self.console.fx_rack.slots);
+            let insert_fx_pre = insert_cfg.filter(|(_, post)| !*post).map(|(cfg, _)| cfg);
+            let insert_fx_post = insert_cfg.filter(|(_, post)| *post).map(|(cfg, _)| cfg);
 
             // Pre-collect active bus sends for this channel
             let mut active_sends = [ActiveBusSend {
@@ -606,9 +689,13 @@ impl DspEngine {
             let mut c_gr_pk = 0.0_f32;
 
             for s in 0..BLOCK_SIZE {
-                let raw = match stem_opt {
-                    Some(st) => self.stage_stems[st][s],
-                    None => 0.0,
+                let raw = if has_override {
+                    self.resolve_override_sample(src_override, s)
+                } else {
+                    match stem_opt {
+                        Some(st) => self.stage_stems[st][s],
+                        None => 0.0,
+                    }
                 };
                 let mut x = raw * gain_lin;
 
@@ -635,6 +722,10 @@ impl DspEngine {
                     &gate_cfg,
                     self.sample_rate,
                 );
+                if gate_cfg.key_solo {
+                    any_key_solo = true;
+                    self.key_solo_buf[s] += self.ch_dsp[ch_idx].gate.last_key_sample;
+                }
                 x = gated;
                 g_gr_pk = g_gr_pk.max(gate_gr);
                 let tap_pre_eq = x;
@@ -646,6 +737,24 @@ impl DspEngine {
                     _ => None,
                 };
 
+                if let Some((fx_idx, side)) = insert_fx_pre {
+                    let slot = &self.console.fx_rack.slots[fx_idx];
+                    let proc_fx = &mut self.fx_slots[fx_idx];
+                    let ix = proc_fx.process_mono_side(side, x, slot, self.sample_rate);
+                    record_fx_peak_mono(
+                        fx_idx,
+                        side,
+                        x,
+                        ix,
+                        proc_fx,
+                        &mut self.fx_block_in_peak,
+                        &mut self.fx_block_out_peak,
+                        &mut self.fx_block_gr,
+                        &mut self.fx_block_band_gr,
+                    );
+                    x = ix;
+                }
+
                 if !post_eq_dyn {
                     let key = comp_key_ext.unwrap_or(x);
                     let (comped, comp_gr) = self.ch_dsp[ch_idx].comp.process(
@@ -654,6 +763,10 @@ impl DspEngine {
                         &dyn_cfg,
                         self.sample_rate,
                     );
+                    if dyn_cfg.key_solo {
+                        any_key_solo = true;
+                        self.key_solo_buf[s] += self.ch_dsp[ch_idx].comp.last_key_sample;
+                    }
                     x = comped;
                     c_gr_pk = c_gr_pk.max(comp_gr);
                 }
@@ -666,25 +779,6 @@ impl DspEngine {
                 }
                 let tap_post_eq = x;
 
-                if let Some(fx_idx) = insert_fx_idx {
-                    let slot = &self.console.fx_rack.slots[fx_idx];
-                    let proc_fx = &mut self.fx_slots[fx_idx];
-                    let (il, _) = proc_fx.process_stereo(x, x, slot, self.sample_rate);
-                    record_fx_peak(
-                        fx_idx,
-                        x,
-                        x,
-                        il,
-                        il,
-                        proc_fx,
-                        &mut self.fx_block_in_peak,
-                        &mut self.fx_block_out_peak,
-                        &mut self.fx_block_gr,
-                        &mut self.fx_block_band_gr,
-                    );
-                    x = il;
-                }
-
                 if post_eq_dyn {
                     let key = comp_key_ext.unwrap_or(x);
                     let (comped, comp_gr) = self.ch_dsp[ch_idx].comp.process(
@@ -693,8 +787,30 @@ impl DspEngine {
                         &dyn_cfg,
                         self.sample_rate,
                     );
+                    if dyn_cfg.key_solo {
+                        any_key_solo = true;
+                        self.key_solo_buf[s] += self.ch_dsp[ch_idx].comp.last_key_sample;
+                    }
                     x = comped;
                     c_gr_pk = c_gr_pk.max(comp_gr);
+                }
+
+                if let Some((fx_idx, side)) = insert_fx_post {
+                    let slot = &self.console.fx_rack.slots[fx_idx];
+                    let proc_fx = &mut self.fx_slots[fx_idx];
+                    let ix = proc_fx.process_mono_side(side, x, slot, self.sample_rate);
+                    record_fx_peak_mono(
+                        fx_idx,
+                        side,
+                        x,
+                        ix,
+                        proc_fx,
+                        &mut self.fx_block_in_peak,
+                        &mut self.fx_block_out_peak,
+                        &mut self.fx_block_gr,
+                        &mut self.fx_block_band_gr,
+                    );
+                    x = ix;
                 }
                 let tap_pre_fader = x;
 
@@ -706,8 +822,9 @@ impl DspEngine {
                     self.rta.push_sample(tap_post_eq, self.sample_rate);
                 }
 
-                if solo {
-                    if solo_afl {
+                if solo || dca_soloed {
+                    let use_afl = if solo { solo_afl } else { dca_afl };
+                    if use_afl {
                         self.solo_l_buf[s] += post_fader * pan_l;
                         self.solo_r_buf[s] += post_fader * pan_r;
                     } else {
@@ -717,10 +834,16 @@ impl DspEngine {
                 }
 
                 if main_st {
-                    self.main_l_buf[s] += post_fader * pan_l;
-                    self.main_r_buf[s] += post_fader * pan_r;
+                    if lcr_mode {
+                        self.main_l_buf[s] += post_fader * lcr_l;
+                        self.main_mc_buf[s] += post_fader * lcr_c;
+                        self.main_r_buf[s] += post_fader * lcr_r;
+                    } else {
+                        self.main_l_buf[s] += post_fader * pan_l;
+                        self.main_r_buf[s] += post_fader * pan_r;
+                    }
                 }
-                if main_mono {
+                if main_mono && !lcr_mode {
                     self.main_mc_buf[s] += post_fader * mono_lin;
                 }
 
@@ -758,9 +881,13 @@ impl DspEngine {
         for aux_idx in 0..8 {
             let stem_opt = self.aux_input_stem[aux_idx];
             let has_input = stem_opt.is_some_and(|st| stem_active[st]);
-            if has_input {
+            let src_override = self.console.aux_channels[aux_idx].source_override;
+            let has_override = src_override != ChannelSource::BlockDefault;
+            let is_usb_tap = usb_playing && (aux_idx == 6 || aux_idx == 7) && !has_override;
+            if has_input || has_override || is_usb_tap {
                 self.aux_silent_blocks[aux_idx] = 0;
             } else if self.aux_silent_blocks[aux_idx] >= 8 {
+                self.aux_post_buf[aux_idx].fill(0.0);
                 continue;
             }
 
@@ -779,8 +906,12 @@ impl DspEngine {
                 fader_to_linear(aux.fader) * self.console.dca_gain_linear(aux.dca_mask)
             };
             let main_st = aux.main_st;
+            let main_mono = aux.main_mono;
             let (pan_l, pan_r) = equal_power_pan(aux.pan);
+            let (lcr_l, lcr_c, lcr_r) = lcr_pan(aux.pan);
             let solo = aux.solo;
+            let dca_soloed = (aux.dca_mask & dca_solo_mask) != 0;
+            let aux_solo_afl = self.console.monitor.aux_solo_mode == SoloMode::Afl;
 
             let mut active_sends = [ActiveBusSend {
                 bus_idx: 0,
@@ -828,9 +959,19 @@ impl DspEngine {
 
             let mut pk = 0.0_f32;
             for s in 0..BLOCK_SIZE {
-                let raw = match stem_opt {
-                    Some(st) => self.stage_stems[st][s],
-                    None => 0.0,
+                let raw = if has_override {
+                    self.resolve_override_sample(src_override, s)
+                } else if is_usb_tap {
+                    if aux_idx == 6 {
+                        self.usb_play_l[s]
+                    } else {
+                        self.usb_play_r[s]
+                    }
+                } else {
+                    match stem_opt {
+                        Some(st) => self.stage_stems[st][s],
+                        None => 0.0,
+                    }
                 };
                 let mut pre_fader_x = raw * trim_lin;
                 if eq_on {
@@ -840,14 +981,30 @@ impl DspEngine {
                     }
                 }
                 let post = pre_fader_x * fader_lin;
+                self.aux_post_buf[aux_idx][s] = post;
                 pk = pk.max(post.abs());
                 if main_st {
-                    self.main_l_buf[s] += post * pan_l;
-                    self.main_r_buf[s] += post * pan_r;
+                    if lcr_mode {
+                        self.main_l_buf[s] += post * lcr_l;
+                        self.main_mc_buf[s] += post * lcr_c;
+                        self.main_r_buf[s] += post * lcr_r;
+                    } else {
+                        self.main_l_buf[s] += post * pan_l;
+                        self.main_r_buf[s] += post * pan_r;
+                    }
                 }
-                if solo {
-                    self.solo_l_buf[s] += post;
-                    self.solo_r_buf[s] += post;
+                if main_mono && !lcr_mode {
+                    self.main_mc_buf[s] += post;
+                }
+                if solo || dca_soloed {
+                    let use_afl = if solo { aux_solo_afl } else { dca_afl };
+                    if use_afl {
+                        self.solo_l_buf[s] += post * pan_l;
+                        self.solo_r_buf[s] += post * pan_r;
+                    } else {
+                        self.solo_l_buf[s] += pre_fader_x;
+                        self.solo_r_buf[s] += pre_fader_x;
+                    }
                 }
                 for send in &active_sends[..num_sends] {
                     let src = match send.tap {
@@ -870,19 +1027,62 @@ impl DspEngine {
             }
         }
 
-        // Optional oscillator injection into Main / Bus
+        // Optional oscillator injection into Main / Bus / Matrix
         if self.console.monitor.osc_on {
             for s in 0..BLOCK_SIZE {
                 let osc_sample = self.next_osc_sample();
                 match self.console.monitor.osc_dest {
                     OutputSource::MainL => self.main_l_buf[s] += osc_sample,
                     OutputSource::MainR => self.main_r_buf[s] += osc_sample,
+                    OutputSource::MainLR => {
+                        self.main_l_buf[s] += osc_sample;
+                        self.main_r_buf[s] += osc_sample;
+                    }
                     OutputSource::MainMC => self.main_mc_buf[s] += osc_sample,
                     OutputSource::MixBus(b) if b < 16 => self.bus_buf[b][s] += osc_sample,
+                    OutputSource::Matrix(m) if m < 6 => self.matrix_buf[m][s] += osc_sample,
                     _ => {
                         self.main_l_buf[s] += osc_sample;
                         self.main_r_buf[s] += osc_sample;
                     }
+                }
+            }
+        }
+
+        // Optional Talkback A/B injection into selected Mix Buses / Main LR / Main M/C
+        let tb_a = self.console.monitor.talkback.talk_a_on;
+        let tb_b = self.console.monitor.talkback.talk_b_on;
+        if tb_a || tb_b {
+            let dest_mask = (if tb_a {
+                self.console.monitor.talkback.talk_a_dest_mask
+            } else {
+                0
+            }) | (if tb_b {
+                self.console.monitor.talkback.talk_b_dest_mask
+            } else {
+                0
+            });
+            let tb_gain =
+                db_to_linear(self.console.monitor.talkback.gain_db - 24.0).clamp(0.0, 1.0);
+            let tb_inc = 2.0 * PI * 440.0 / self.sample_rate;
+            for s in 0..BLOCK_SIZE {
+                self.tb_phase += tb_inc;
+                if self.tb_phase > 2.0 * PI {
+                    self.tb_phase -= 2.0 * PI;
+                }
+                let sig = ((self.tb_phase.sin() * 0.35) + ((self.tb_phase * 2.0).sin() * 0.15))
+                    * tb_gain;
+                for b in 0..16 {
+                    if (dest_mask & (1 << b)) != 0 {
+                        self.bus_buf[b][s] += sig;
+                    }
+                }
+                if (dest_mask & (1 << 16)) != 0 {
+                    self.main_l_buf[s] += sig;
+                    self.main_r_buf[s] += sig;
+                }
+                if (dest_mask & (1 << 17)) != 0 {
+                    self.main_mc_buf[s] += sig;
                 }
             }
         }
@@ -912,8 +1112,21 @@ impl DspEngine {
                 FxSource::MixBus(b) if b < 16 => Some(b),
                 _ => None,
             };
-            let in_active = src_l_bus.is_some_and(|b| buf_has_signal(&self.bus_buf[b]))
-                || src_r_bus.is_some_and(|b| buf_has_signal(&self.bus_buf[b]));
+            let in_active = src_l_bus.is_some_and(|b| {
+                let buf = if b >= 12 {
+                    &self.bus_buf[b]
+                } else {
+                    &self.prev_bus_buf[b]
+                };
+                buf_has_signal(buf)
+            }) || src_r_bus.is_some_and(|b| {
+                let buf = if b >= 12 {
+                    &self.bus_buf[b]
+                } else {
+                    &self.prev_bus_buf[b]
+                };
+                buf_has_signal(buf)
+            });
 
             if in_active {
                 self.fx_silent_blocks[fx_idx] = 0;
@@ -941,6 +1154,7 @@ impl DspEngine {
             };
             let main_st = rtn.main_st;
             let solo = rtn.solo;
+            let dca_soloed = (rtn.dca_mask & dca_solo_mask) != 0;
 
             let mut active_sends = [ActiveBusSend {
                 bus_idx: 0,
@@ -986,11 +1200,13 @@ impl DspEngine {
             let mut wet_pk = 0.0_f32;
             for s in 0..BLOCK_SIZE {
                 let in_l = match src_l_bus {
-                    Some(b) => self.bus_buf[b][s],
+                    Some(b) if b >= 12 => self.bus_buf[b][s],
+                    Some(b) => self.prev_bus_buf[b][s],
                     None => 0.0,
                 };
                 let in_r = match src_r_bus {
-                    Some(b) => self.bus_buf[b][s],
+                    Some(b) if b >= 12 => self.bus_buf[b][s],
+                    Some(b) => self.prev_bus_buf[b][s],
                     None => 0.0,
                 };
                 let slot = &self.console.fx_rack.slots[fx_idx];
@@ -1029,7 +1245,7 @@ impl DspEngine {
                     self.main_l_buf[s] += out_fx_l;
                     self.main_r_buf[s] += out_fx_r;
                 }
-                if solo {
+                if solo || dca_soloed {
                     self.solo_l_buf[s] += out_fx_l;
                     self.solo_r_buf[s] += out_fx_r;
                 }
@@ -1060,6 +1276,26 @@ impl DspEngine {
         // 4b) Process Mix Buses 1..12 (Monitors & Subgroups) after FX Returns so FX-in-Monitors works cleanly
         for b_idx in 0..12 {
             self.process_mix_bus_block(b_idx, &mut bus_peak[b_idx], &mut bus_comp_gr[b_idx]);
+        }
+        // Snapshot processed bus outputs for feedback-safe next-block ChannelSource::MixBus & FX sends on Bus 1..12
+        let any_bus_feedback = self
+            .console
+            .channels
+            .iter()
+            .any(|c| matches!(c.source_override, ChannelSource::MixBus(_)))
+            || self
+                .console
+                .aux_channels
+                .iter()
+                .any(|a| matches!(a.source_override, ChannelSource::MixBus(_)))
+            || (0..4).any(|fx| {
+                let s = &self.console.fx_rack.slots[fx];
+                !s.insert_mode
+                    && (matches!(s.source_left, FxSource::MixBus(b) if b < 12)
+                        || matches!(s.source_right, FxSource::MixBus(b) if b < 12))
+            });
+        if any_bus_feedback {
+            self.prev_bus_buf.copy_from_slice(self.bus_buf.as_slice());
         }
 
         // 5) Process Main LR & Main M/C (hoist block constants & biquad updates)
@@ -1100,16 +1336,12 @@ impl DspEngine {
         let lr_solo = main.lr_solo;
         let lr_dyn_cfg = main.lr_dynamics.clone();
         let mc_dyn_cfg = main.mc_dynamics.clone();
-        let lr_insert_fx = if main.lr_insert.on && main.lr_insert.fx_slot < 8 {
-            let fx_i = main.lr_insert.fx_slot;
-            if self.console.fx_rack.slots[fx_i].insert_mode {
-                Some(fx_i)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        let lr_insert_cfg = active_insert(&main.lr_insert, &self.console.fx_rack.slots);
+        let lr_insert_pre = lr_insert_cfg.filter(|(_, post)| !*post).map(|(cfg, _)| cfg);
+        let lr_insert_post = lr_insert_cfg.filter(|(_, post)| *post).map(|(cfg, _)| cfg);
+        let mc_insert_cfg = active_insert(&main.mc_insert, &self.console.fx_rack.slots);
+        let mc_insert_pre = mc_insert_cfg.filter(|(_, post)| !*post).map(|(cfg, _)| cfg);
+        let mc_insert_post = mc_insert_cfg.filter(|(_, post)| *post).map(|(cfg, _)| cfg);
 
         let mut lr_mtx_sends = [ActiveMatrixSend {
             mtx_idx: 0,
@@ -1151,13 +1383,7 @@ impl DspEngine {
             let mut r = self.main_r_buf[s];
             let mut mc = self.main_mc_buf[s];
 
-            if main_lr_eq_on {
-                for band in 0..6 {
-                    l = self.main_lr_dsp.0.eq[band].process(l);
-                    r = self.main_lr_dsp.1.eq[band].process(r);
-                }
-            }
-            if let Some(fx_idx) = lr_insert_fx {
+            if let Some((fx_idx, _)) = lr_insert_pre {
                 let slot = &self.console.fx_rack.slots[fx_idx];
                 let proc_fx = &mut self.fx_slots[fx_idx];
                 let (il, ir) = proc_fx.process_stereo(l, r, slot, self.sample_rate);
@@ -1176,11 +1402,37 @@ impl DspEngine {
                 l = il;
                 r = ir;
             }
+            if main_lr_eq_on {
+                for band in 0..6 {
+                    l = self.main_lr_dsp.0.eq[band].process(l);
+                    r = self.main_lr_dsp.1.eq[band].process(r);
+                }
+            }
             let (cl, gr_l) =
                 self.main_lr_dsp.0.comp.process(l, l, &lr_dyn_cfg, self.sample_rate);
             let (cr, gr_r) =
                 self.main_lr_dsp.1.comp.process(r, r, &lr_dyn_cfg, self.sample_rate);
             main_comp_gr = main_comp_gr.max(gr_l).max(gr_r);
+            let (mut cl, mut cr) = (cl, cr);
+            if let Some((fx_idx, _)) = lr_insert_post {
+                let slot = &self.console.fx_rack.slots[fx_idx];
+                let proc_fx = &mut self.fx_slots[fx_idx];
+                let (il, ir) = proc_fx.process_stereo(cl, cr, slot, self.sample_rate);
+                record_fx_peak(
+                    fx_idx,
+                    cl,
+                    cr,
+                    il,
+                    ir,
+                    proc_fx,
+                    &mut self.fx_block_in_peak,
+                    &mut self.fx_block_out_peak,
+                    &mut self.fx_block_gr,
+                    &mut self.fx_block_band_gr,
+                );
+                cl = il;
+                cr = ir;
+            }
             self.main_l_pre_buf[s] = cl;
             self.main_r_pre_buf[s] = cr;
 
@@ -1191,13 +1443,47 @@ impl DspEngine {
             main_l_peak = main_l_peak.max(post_l.abs());
             main_r_peak = main_r_peak.max(post_r.abs());
 
+            if let Some((fx_idx, side)) = mc_insert_pre {
+                let slot = &self.console.fx_rack.slots[fx_idx];
+                let proc_fx = &mut self.fx_slots[fx_idx];
+                let imc = proc_fx.process_mono_side(side, mc, slot, self.sample_rate);
+                record_fx_peak_mono(
+                    fx_idx,
+                    side,
+                    mc,
+                    imc,
+                    proc_fx,
+                    &mut self.fx_block_in_peak,
+                    &mut self.fx_block_out_peak,
+                    &mut self.fx_block_gr,
+                    &mut self.fx_block_band_gr,
+                );
+                mc = imc;
+            }
             if main_mc_eq_on {
                 for band in 0..6 {
                     mc = self.main_mc_dsp.eq[band].process(mc);
                 }
             }
-            let (cmc, _) =
+            let (mut cmc, _) =
                 self.main_mc_dsp.comp.process(mc, mc, &mc_dyn_cfg, self.sample_rate);
+            if let Some((fx_idx, side)) = mc_insert_post {
+                let slot = &self.console.fx_rack.slots[fx_idx];
+                let proc_fx = &mut self.fx_slots[fx_idx];
+                let imc = proc_fx.process_mono_side(side, cmc, slot, self.sample_rate);
+                record_fx_peak_mono(
+                    fx_idx,
+                    side,
+                    cmc,
+                    imc,
+                    proc_fx,
+                    &mut self.fx_block_in_peak,
+                    &mut self.fx_block_out_peak,
+                    &mut self.fx_block_gr,
+                    &mut self.fx_block_band_gr,
+                );
+                cmc = imc;
+            }
             let post_mc = cmc * mc_gain;
             self.main_mc_buf[s] = post_mc;
             main_mc_peak = main_mc_peak.max(post_mc.abs());
@@ -1227,21 +1513,15 @@ impl DspEngine {
 
         // 6) Process 6 Matrices
         let mut matrix_peak = [0.0_f32; 6];
+        let mut matrix_comp_gr = [0.0_f32; 6];
         for m_idx in 0..6 {
             let has_in = buf_has_signal(&self.matrix_buf[m_idx]);
             let mtx = &self.console.matrices[m_idx];
-            let insert_fx = if mtx.insert.on && mtx.insert.fx_slot < 8 {
-                let fx_i = mtx.insert.fx_slot;
-                if self.console.fx_rack.slots[fx_i].insert_mode {
-                    Some(fx_i)
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
+            let insert_cfg = active_insert(&mtx.insert, &self.console.fx_rack.slots);
+            let insert_pre = insert_cfg.filter(|(_, post)| !*post).map(|(cfg, _)| cfg);
+            let insert_post = insert_cfg.filter(|(_, post)| *post).map(|(cfg, _)| cfg);
 
-            if has_in || insert_fx.is_some() {
+            if has_in || insert_cfg.is_some() {
                 self.matrix_silent_blocks[m_idx] = 0;
             } else if self.matrix_silent_blocks[m_idx] >= 8 {
                 self.matrix_buf[m_idx].fill(0.0);
@@ -1266,34 +1546,51 @@ impl DspEngine {
             let mut pk = 0.0_f32;
             for s in 0..BLOCK_SIZE {
                 let mut x = self.matrix_buf[m_idx][s];
-                if eq_on {
-                    let dsp = &mut self.matrix_dsp[m_idx];
-                    for band in 0..6 {
-                        x = dsp.eq[band].process(x);
-                    }
-                }
-                if let Some(fx_idx) = insert_fx {
+                if let Some((fx_idx, side)) = insert_pre {
                     let slot = &self.console.fx_rack.slots[fx_idx];
                     let proc_fx = &mut self.fx_slots[fx_idx];
-                    let (il, _) = proc_fx.process_stereo(x, x, slot, self.sample_rate);
-                    record_fx_peak(
+                    let ix = proc_fx.process_mono_side(side, x, slot, self.sample_rate);
+                    record_fx_peak_mono(
                         fx_idx,
+                        side,
                         x,
-                        x,
-                        il,
-                        il,
+                        ix,
                         proc_fx,
                         &mut self.fx_block_in_peak,
                         &mut self.fx_block_out_peak,
                         &mut self.fx_block_gr,
                         &mut self.fx_block_band_gr,
                     );
-                    x = il;
+                    x = ix;
                 }
-                let (cx, _) =
+                if eq_on {
+                    let dsp = &mut self.matrix_dsp[m_idx];
+                    for band in 0..6 {
+                        x = dsp.eq[band].process(x);
+                    }
+                }
+                let (mut cx, mtx_gr) =
                     self.matrix_dsp[m_idx]
                         .comp
                         .process(x, x, &dyn_cfg, self.sample_rate);
+                matrix_comp_gr[m_idx] = matrix_comp_gr[m_idx].max(mtx_gr);
+                if let Some((fx_idx, side)) = insert_post {
+                    let slot = &self.console.fx_rack.slots[fx_idx];
+                    let proc_fx = &mut self.fx_slots[fx_idx];
+                    let ix = proc_fx.process_mono_side(side, cx, slot, self.sample_rate);
+                    record_fx_peak_mono(
+                        fx_idx,
+                        side,
+                        cx,
+                        ix,
+                        proc_fx,
+                        &mut self.fx_block_in_peak,
+                        &mut self.fx_block_out_peak,
+                        &mut self.fx_block_gr,
+                        &mut self.fx_block_band_gr,
+                    );
+                    cx = ix;
+                }
                 let post = cx * gain;
                 self.matrix_buf[m_idx][s] = post;
                 pk = pk.max(post.abs());
@@ -1310,23 +1607,55 @@ impl DspEngine {
             }
         }
 
-        // 7) Evaluate Monitor / Solo Bus (Dim & Mono)
+        // 7) Evaluate Monitor / Solo Matrix (Key Solo -> Solo -> Monitor Source, Delay, Mono, Dim, Master Fader)
         let mut solo_l_peak = 0.0_f32;
         let mut solo_r_peak = 0.0_f32;
-        let mon_gain = fader_to_linear(self.console.monitor.monitor_level);
-        let dim_gain = if self.console.monitor.dim_on {
-            db_to_linear(-self.console.monitor.dim_att_db)
+        let mon = &self.console.monitor;
+        let mon_gain = if mon.use_master_fader {
+            fader_to_linear(self.console.main_bus.lr_fader)
+        } else {
+            fader_to_linear(mon.monitor_level)
+        };
+        let auto_dim_active =
+            mon.talkback.auto_dim && (mon.talkback.talk_a_on || mon.talkback.talk_b_on);
+        let dim_gain = if mon.dim_on || auto_dim_active {
+            db_to_linear(-mon.dim_att_db)
         } else {
             1.0
         };
+        let trim_gain = db_to_linear(mon.source_trim_db);
         let total_mon_gain = mon_gain * dim_gain;
-        let mono_on = self.console.monitor.mono_on;
+        let mono_on = mon.mono_on;
+        let mon_source = mon.monitor_source;
+        let mon_delay_active = mon.monitor_delay_on && mon.monitor_delay_ms > 0.05;
+        let mon_delay_samples = (mon.monitor_delay_ms * 0.001) * self.sample_rate;
         for s in 0..BLOCK_SIZE {
-            let (mut ml, mut mr) = if any_solo {
+            let (mut ml, mut mr) = if any_key_solo {
+                (self.key_solo_buf[s], self.key_solo_buf[s])
+            } else if any_solo {
                 (self.solo_l_buf[s], self.solo_r_buf[s])
             } else {
-                (self.main_l_buf[s], self.main_r_buf[s])
+                let (sl, sr) = match mon_source {
+                    MonitorSource::Off => (0.0, 0.0),
+                    MonitorSource::LrBus | MonitorSource::LrAfl => {
+                        (self.main_l_buf[s], self.main_r_buf[s])
+                    }
+                    MonitorSource::LrPlusMc => (
+                        self.main_l_buf[s] + self.main_mc_buf[s] * 0.707,
+                        self.main_r_buf[s] + self.main_mc_buf[s] * 0.707,
+                    ),
+                    MonitorSource::LrPfl => (self.main_l_pre_buf[s], self.main_r_pre_buf[s]),
+                    MonitorSource::Aux56 => (self.aux_post_buf[4][s], self.aux_post_buf[5][s]),
+                    MonitorSource::Aux78 => (self.aux_post_buf[6][s], self.aux_post_buf[7][s]),
+                };
+                (sl * trim_gain, sr * trim_gain)
             };
+            if mon_delay_active {
+                self.mon_delay_l.push(ml);
+                self.mon_delay_r.push(mr);
+                ml = self.mon_delay_l.read_frac(mon_delay_samples);
+                mr = self.mon_delay_r.read_frac(mon_delay_samples);
+            }
             if mono_on {
                 let m = (ml + mr) * 0.5;
                 ml = m;
@@ -1340,7 +1669,8 @@ impl DspEngine {
             solo_r_peak = solo_r_peak.max(mr.abs());
         }
 
-        // 8) Evaluate Out 1..16, P16 Out 1..16, and map XLR Out 1-4 / 5-8 blocks to Physical XLR Out 1..8
+        // 8) Evaluate Out 1..16, Aux Out 1..6, P16 Out 1..16, USB 2-Track Record Tap, and XLR Out 1..8
+        let mut out16_peak = [0.0_f32; 16];
         for out_idx in 0..16 {
             let assign = &self.console.routing.outputs[out_idx];
             if assign.source == OutputSource::Off && !assign.delay_on {
@@ -1349,31 +1679,79 @@ impl DspEngine {
             }
             let delay_active = assign.delay_on && assign.delay_ms > 0.05;
             let delay_samples = (assign.delay_ms * 0.001) * self.sample_rate;
+            let mut pk = 0.0_f32;
             for s in 0..BLOCK_SIZE {
                 let mut sig = self.eval_output_sample(assign, s);
                 if assign.phase_invert {
                     sig = -sig;
                 }
-                self.out_delays[out_idx].push(sig);
-                self.out16_buf[out_idx][s] = if delay_active {
+                let out_s = if delay_active {
+                    self.out_delays[out_idx].push(sig);
                     self.out_delays[out_idx].read_frac(delay_samples)
                 } else {
                     sig
                 };
+                self.out16_buf[out_idx][s] = out_s;
+                pk = pk.max(out_s.abs());
             }
+            out16_peak[out_idx] = pk;
         }
+        let mut aux_out_peak = [0.0_f32; 6];
+        for a_idx in 0..6 {
+            let assign = &self.console.routing.aux_outputs[a_idx];
+            if assign.source == OutputSource::Off {
+                self.aux_out_buf[a_idx].fill(0.0);
+                continue;
+            }
+            let mut pk = 0.0_f32;
+            for s in 0..BLOCK_SIZE {
+                let mut sig = self.eval_output_sample(assign, s);
+                if assign.phase_invert {
+                    sig = -sig;
+                }
+                self.aux_out_buf[a_idx][s] = sig;
+                pk = pk.max(sig.abs());
+            }
+            aux_out_peak[a_idx] = pk;
+        }
+        let mut p16_peak = [0.0_f32; 16];
         for p_idx in 0..16 {
             let assign = &self.console.routing.p16_outputs[p_idx];
             if assign.source == OutputSource::Off {
                 self.p16_buf[p_idx].fill(0.0);
                 continue;
             }
+            let mut pk = 0.0_f32;
             for s in 0..BLOCK_SIZE {
                 let mut sig = self.eval_output_sample(assign, s);
                 if assign.phase_invert {
                     sig = -sig;
                 }
                 self.p16_buf[p_idx][s] = sig;
+                pk = pk.max(sig.abs());
+            }
+            p16_peak[p_idx] = pk;
+        }
+        if self.usb_tape.is_some() {
+            let rec_src = self.console.monitor.usb_rec.source;
+            let rec_trim = db_to_linear(self.console.monitor.usb_rec.trim_db);
+            for s in 0..BLOCK_SIZE {
+                let (rl, rr) = match rec_src {
+                    UsbRecSource::MainLrPost => (self.main_l_buf[s], self.main_r_buf[s]),
+                    UsbRecSource::MainLrPre => (self.main_l_pre_buf[s], self.main_r_pre_buf[s]),
+                    UsbRecSource::MixBusPair(p) if p < 8 => {
+                        (self.bus_buf[p * 2][s], self.bus_buf[p * 2 + 1][s])
+                    }
+                    UsbRecSource::MatrixPair(p) if p < 3 => {
+                        (self.matrix_buf[p * 2][s], self.matrix_buf[p * 2 + 1][s])
+                    }
+                    _ => (self.main_l_buf[s], self.main_r_buf[s]),
+                };
+                self.usb_rec_l[s] = rl * rec_trim;
+                self.usb_rec_r[s] = rr * rec_trim;
+            }
+            if let Some(hook) = self.usb_tape.as_mut() {
+                hook.on_record_block(&self.usb_rec_l, &self.usb_rec_r);
             }
         }
         for blk in 0..2 {
@@ -1466,9 +1844,13 @@ impl DspEngine {
         for i in 0..16 {
             update_meter_db(&mut self.meters.bus_db[i], bus_peak[i]);
             self.meters.bus_comp_gr_db[i] = bus_comp_gr[i];
+            update_meter_db(&mut self.meters.out16_db[i], out16_peak[i]);
+            update_meter_db(&mut self.meters.p16_db[i], p16_peak[i]);
         }
         for i in 0..6 {
             update_meter_db(&mut self.meters.matrix_db[i], matrix_peak[i]);
+            self.meters.matrix_comp_gr_db[i] = matrix_comp_gr[i];
+            update_meter_db(&mut self.meters.aux_out_db[i], aux_out_peak[i]);
         }
         update_meter_db(&mut self.meters.main_lr_db[0], main_l_peak);
         update_meter_db(&mut self.meters.main_lr_db[1], main_r_peak);
@@ -1505,20 +1887,13 @@ impl DspEngine {
     ) {
         let has_in = buf_has_signal(&self.bus_buf[b_idx]);
         let bus = &self.console.mix_buses[b_idx];
-        let insert_fx = if bus.insert.on && bus.insert.fx_slot < 8 {
-            let fx_i = bus.insert.fx_slot;
-            if self.console.fx_rack.slots[fx_i].insert_mode {
-                Some(fx_i)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        let insert_cfg = active_insert(&bus.insert, &self.console.fx_rack.slots);
+        let insert_pre = insert_cfg.filter(|(_, post)| !*post).map(|(cfg, _)| cfg);
+        let insert_post = insert_cfg.filter(|(_, post)| *post).map(|(cfg, _)| cfg);
         let is_rta_selected = self.console.rta_follow_selected
             && self.console.selected == SelectedStrip::MixBus(b_idx);
 
-        if has_in || insert_fx.is_some() || is_rta_selected {
+        if has_in || insert_cfg.is_some() || is_rta_selected {
             self.bus_silent_blocks[b_idx] = 0;
         } else if self.bus_silent_blocks[b_idx] >= 8 {
             self.bus_buf[b_idx].fill(0.0);
@@ -1545,7 +1920,16 @@ impl DspEngine {
         let main_st = bus.main_st;
         let main_mono = bus.main_mono;
         let (pan_l, pan_r) = equal_power_pan(bus.pan);
+        let (lcr_l, lcr_c, lcr_r) = lcr_pan(bus.pan);
+        let lcr_mode = self.console.lcr_pan_mode;
         let solo = bus.solo;
+        let dca_soloed = self
+            .console
+            .dcas
+            .iter()
+            .enumerate()
+            .any(|(idx, d)| d.solo && (bus.dca_mask & (1 << idx)) != 0);
+        let dca_afl = self.console.monitor.dca_group_afl;
         let solo_pfl = self.console.monitor.bus_solo_mode == SoloMode::Pfl;
 
         let mut mtx_sends = [ActiveMatrixSend {
@@ -1570,34 +1954,50 @@ impl DspEngine {
         let mut gr_pk = 0.0_f32;
         for s in 0..BLOCK_SIZE {
             let mut x = self.bus_buf[b_idx][s];
-            if eq_on {
-                let dsp = &mut self.bus_dsp[b_idx];
-                for band in 0..6 {
-                    x = dsp.eq[band].process(x);
-                }
-            }
-            if let Some(fx_idx) = insert_fx {
+            if let Some((fx_idx, side)) = insert_pre {
                 let slot = &self.console.fx_rack.slots[fx_idx];
                 let proc_fx = &mut self.fx_slots[fx_idx];
-                let (il, _) = proc_fx.process_stereo(x, x, slot, self.sample_rate);
-                record_fx_peak(
+                let ix = proc_fx.process_mono_side(side, x, slot, self.sample_rate);
+                record_fx_peak_mono(
                     fx_idx,
+                    side,
                     x,
-                    x,
-                    il,
-                    il,
+                    ix,
                     proc_fx,
                     &mut self.fx_block_in_peak,
                     &mut self.fx_block_out_peak,
                     &mut self.fx_block_gr,
                     &mut self.fx_block_band_gr,
                 );
-                x = il;
+                x = ix;
             }
-            let (cx, gr) = self.bus_dsp[b_idx]
+            if eq_on {
+                let dsp = &mut self.bus_dsp[b_idx];
+                for band in 0..6 {
+                    x = dsp.eq[band].process(x);
+                }
+            }
+            let (mut cx, gr) = self.bus_dsp[b_idx]
                 .comp
                 .process(x, x, &dyn_cfg, self.sample_rate);
             gr_pk = gr_pk.max(gr);
+            if let Some((fx_idx, side)) = insert_post {
+                let slot = &self.console.fx_rack.slots[fx_idx];
+                let proc_fx = &mut self.fx_slots[fx_idx];
+                let ix = proc_fx.process_mono_side(side, cx, slot, self.sample_rate);
+                record_fx_peak_mono(
+                    fx_idx,
+                    side,
+                    cx,
+                    ix,
+                    proc_fx,
+                    &mut self.fx_block_in_peak,
+                    &mut self.fx_block_out_peak,
+                    &mut self.fx_block_gr,
+                    &mut self.fx_block_band_gr,
+                );
+                cx = ix;
+            }
             self.bus_pre_buf[b_idx][s] = cx;
 
             let post = cx * post_gain;
@@ -1609,14 +2009,21 @@ impl DspEngine {
             }
 
             if main_st {
-                self.main_l_buf[s] += post * pan_l;
-                self.main_r_buf[s] += post * pan_r;
+                if lcr_mode {
+                    self.main_l_buf[s] += post * lcr_l;
+                    self.main_mc_buf[s] += post * lcr_c;
+                    self.main_r_buf[s] += post * lcr_r;
+                } else {
+                    self.main_l_buf[s] += post * pan_l;
+                    self.main_r_buf[s] += post * pan_r;
+                }
             }
-            if main_mono {
+            if main_mono && !lcr_mode {
                 self.main_mc_buf[s] += post;
             }
-            if solo {
-                let solo_sig = if solo_pfl { cx } else { post };
+            if solo || dca_soloed {
+                let use_pfl = if solo { solo_pfl } else { !dca_afl };
+                let solo_sig = if use_pfl { cx } else { post };
                 self.solo_l_buf[s] += solo_sig;
                 self.solo_r_buf[s] += solo_sig;
             }
@@ -1699,6 +2106,70 @@ impl DspEngine {
         } else {
             0.0
         }
+    }
+
+    #[inline]
+    fn resolve_override_sample(&self, src: ChannelSource, s: usize) -> f32 {
+        match src {
+            ChannelSource::BlockDefault | ChannelSource::Off => 0.0,
+            ChannelSource::LocalIn(i) if i < 16 => self.direct_local_sample(i, s),
+            ChannelSource::CardIn(i) if i < 32 => self.direct_card_sample(i, s),
+            ChannelSource::AuxIn(i) if i < 6 => match self.aux_in_stem[i] {
+                Some(st) => self.stage_stems[st][s],
+                None => 0.0,
+            },
+            ChannelSource::MixBus(b) if b < 16 => self.prev_bus_buf[b][s],
+            ChannelSource::FxReturn(fx, false) if fx < 4 => self.fx_rtn_l[fx][s],
+            ChannelSource::FxReturn(fx, true) if fx < 4 => self.fx_rtn_r[fx][s],
+            _ => 0.0,
+        }
+    }
+}
+
+#[inline]
+fn active_insert(
+    ins: &InsertConfig,
+    slots: &[x32_core::FxSlot; 8],
+) -> Option<((usize, InsertSide), bool)> {
+    if ins.on && ins.fx_slot < 8 && slots[ins.fx_slot].insert_mode {
+        Some(((ins.fx_slot, ins.side), ins.post_eq))
+    } else {
+        None
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn record_fx_peak_mono(
+    fx_idx: usize,
+    side: InsertSide,
+    in_x: f32,
+    out_x: f32,
+    proc_fx: &FxSlotProcessor,
+    in_peak: &mut [[f32; 2]; 8],
+    out_peak: &mut [[f32; 2]; 8],
+    gr: &mut [f32; 8],
+    band_gr: &mut [[f32; 5]; 8],
+) {
+    match side {
+        InsertSide::LeftA => {
+            in_peak[fx_idx][0] = in_peak[fx_idx][0].max(in_x.abs());
+            out_peak[fx_idx][0] = out_peak[fx_idx][0].max(out_x.abs());
+        }
+        InsertSide::RightB => {
+            in_peak[fx_idx][1] = in_peak[fx_idx][1].max(in_x.abs());
+            out_peak[fx_idx][1] = out_peak[fx_idx][1].max(out_x.abs());
+        }
+        InsertSide::Stereo => {
+            in_peak[fx_idx][0] = in_peak[fx_idx][0].max(in_x.abs());
+            in_peak[fx_idx][1] = in_peak[fx_idx][1].max(in_x.abs());
+            out_peak[fx_idx][0] = out_peak[fx_idx][0].max(out_x.abs());
+            out_peak[fx_idx][1] = out_peak[fx_idx][1].max(out_x.abs());
+        }
+    }
+    gr[fx_idx] = gr[fx_idx].max(proc_fx.last_gr_db);
+    for b in 0..5 {
+        band_gr[fx_idx][b] = band_gr[fx_idx][b].max(proc_fx.last_band_gr_db[b]);
     }
 }
 

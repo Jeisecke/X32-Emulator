@@ -27,6 +27,7 @@ pub struct GateProcessor {
     env_lin: f32,
     gain_db: f32,
     hold_counter: u32,
+    pub last_key_sample: f32,
     // Cached exponential coefficients
     last_sr: f32,
     last_att_ms: f32,
@@ -44,6 +45,7 @@ impl Default for GateProcessor {
             env_lin: 0.0,
             gain_db: 0.0,
             hold_counter: 0,
+            last_key_sample: 0.0,
             last_sr: -1.0,
             last_att_ms: -1.0,
             last_rel_ms: -1.0,
@@ -89,12 +91,11 @@ impl GateProcessor {
         cfg: &GateConfig,
         sample_rate: f32,
     ) -> (f32, f32) {
-        if !cfg.on {
+        if !cfg.on && !cfg.key_solo {
             self.gain_db = 0.0;
+            self.last_key_sample = 0.0;
             return (input, 0.0);
         }
-
-        self.ensure_coeffs(cfg, sample_rate);
 
         let sc = apply_key_filter(
             &mut self.sidechain_filter,
@@ -104,6 +105,14 @@ impl GateProcessor {
             cfg.filter_freq,
             sample_rate,
         );
+        self.last_key_sample = sc;
+
+        if !cfg.on {
+            self.gain_db = 0.0;
+            return (input, 0.0);
+        }
+
+        self.ensure_coeffs(cfg, sample_rate);
 
         let abs_sc = sc.abs();
         if abs_sc > self.env_lin {
@@ -176,6 +185,7 @@ pub struct CompressorProcessor {
     rms_sq_env: f32,
     gr_db: f32,
     hold_counter: u32,
+    pub last_key_sample: f32,
     // Cached exponential coefficients
     last_sr: f32,
     last_att_ms: f32,
@@ -193,6 +203,7 @@ impl Default for CompressorProcessor {
             rms_sq_env: 0.0,
             gr_db: 0.0,
             hold_counter: 0,
+            last_key_sample: 0.0,
             last_sr: -1.0,
             last_att_ms: -1.0,
             last_rel_ms: -1.0,
@@ -238,12 +249,11 @@ impl CompressorProcessor {
         cfg: &DynamicsConfig,
         sample_rate: f32,
     ) -> (f32, f32) {
-        if !cfg.on {
+        if !cfg.on && !cfg.key_solo {
             self.gr_db = 0.0;
+            self.last_key_sample = 0.0;
             return (input, 0.0);
         }
-
-        self.ensure_coeffs(cfg, sample_rate);
 
         let sc = apply_key_filter(
             &mut self.sidechain_filter,
@@ -253,6 +263,14 @@ impl CompressorProcessor {
             cfg.filter_freq,
             sample_rate,
         );
+        self.last_key_sample = sc;
+
+        if !cfg.on {
+            self.gr_db = 0.0;
+            return (input, 0.0);
+        }
+
+        self.ensure_coeffs(cfg, sample_rate);
 
         let det_db = match cfg.det_mode {
             DetMode::Peak => linear_to_db(sc.abs()),

@@ -5,6 +5,18 @@ Alle wesentlichen Änderungen an diesem Projekt werden gemäß [Semantic Version
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Manual-konformer X32-Vollausbau — Phase 1 (Effects-Sektion)**:
+  - **40 aktive X32-Effekte + Bypass** (`fx.rs`, `fx_dsp.rs`): 5 fehlende Manual-Algorithmen ergänzt (`ReverseReverb`, `ChorusChamber`, `FlangerChamber`, `DelayChorus`, `DelayFlanger`).
+  - **40 maßgeschneiderte 19"-Hardware-Faceplates** (`fx_faceplates.rs` & neues `fx_faceplates_ext.rs`): alle 23 verbleibenden Effekte inkl. Combo-FX, `RotarySpeaker` (Stop/Fast/Accel), `MoodFilter` (7 Wellenformen, 2/4-Pole), `StereoImager`, `StereoExciter` und Dual-A/B `DeEsser` originalgetreu umgesetzt.
+  - **Dual-Insert L/R-Routing & `GEQ ON FADERS`**: `InsertSide` (`ST` / `L (A)` / `R (B)`), `PRE/POST EQ`-Insert im DSP inkl. Main-M/C-Insert, `FX 1–4` Send-Quellen auf allen Mix-Bussen 1–16, `TruEQ 31` Nachbarband-Kompensation, Master Gain A/B sowie **Graphic EQ on Faders** auf der rechten 8-Fader-Bank.
+- **Manual-konformer X32-Vollausbau — Phase 2 (Signalfluss & DSP-Treue)**:
+  - **Per-Channel Source Override**, **Channel Stereo-Link + Link-Preferences**, **LCR Pan Mode** (vs. LR+M), 5 globale **Bus Pre-Config Presets**, vereinheitlichtes `set_solo`/`select_strip` inkl. `exclusive_solo`/`select_follows_solo`/`solo_follows_select`.
+  - **DSP-Erweiterungen**: hörbares Sidechain **`Key Solo`** (Gate & Dyn), **DCA Solo** (`DCA Group AFL`), **Monitor Matrix** (`MonitorSource`, `Source Trim`, `Monitor Delay`, `Use Master Fader`, Talkback `Auto Dim`), **Talkback A/B**-Einspeisung, **Dual-Freq-Oszillator** (inkl. Matrix & Main L+R) sowie erweitertes `MeterSnapshot` (`out16_db`, `aux_out_db`, `p16_db`, `matrix_comp_gr_db`).
+- **Manual-konformer X32-Vollausbau — Phase 3 (TFT, Assign A/B/C, Granulare Safes & USB WAV-Recorder)**:
+  - **3 neue TFT-Hauptseiten** (`tft_extra.rs`): `MONITOR` (`monitor`/`talkback`/`oscillator`), `ASSIGN` (`home`/`set A`/`set B`/`set C` mit 3×(4 Encoder + 8 Buttons)) und **`USB REC`** (lock-freier **48 kHz / 16-bit PCM Stereo WAV Recorder & Tape Deck** in `x32-audio/src/recorder.rs` mit Wiedergabe über Aux 7/8).
+  - **Granulare Scene-Safes & Skip**: `ParameterSafes` (18 Parameter-Gruppen), `ChannelSafes` (pro Kanal/Aux/FX-Rtn/Bus/Mtx/FX-Slot/DCA), `Scene.skip` und `UNDO`.
+  - **Erweiterte bestehende Seiten & Surface**: `Home -> Config/Main` für alle Strip-Typen (inkl. Delay in `ms / m / ft` & Insert-Konfliktwarnung), 32-Kanal-`METERS` + `In/Out` + `RTA Peak Hold`, `Setup -> DCA Groups`, `ScribbleIcon` + `LK`-Badge auf Scribble Strips, `Library -> Routing`/FX-User-Presets, kontext-sensitives `UTILITY` (selektives Copy/Paste), DCA-`SOLO`-Taster sowie `TALK A`/`TALK B`/`MON`/`USB` in der Top-Toolbar.
+  - **Stabilität**: Heap-allozierte Scratch-Buffer (`box_zero_buf`) in `DspEngine` und geboxtes `prev` in `Scene::recall_into` verhindern Debug-Stack-Overflows im CoreAudio-Test.
 - **Natives macOS CoreAudio-Backend (`x32-audio`)**: Echtzeit-Audioausgabe über `AudioToolbox.framework` (`DefaultOutput` AudioUnit) mit automatischer Hardware-Samplerate-Anpassung.
 - **Erweiterter X32-FX-Katalog (35 aktive Effekte + Bypass)**: `SoundMaxer` (BBE Sonic Maximizer), `StereoEnhancer` (3-Band + M/S Spread & Solo) und `GuitarAmp` (Tube Amp + Cabinet Simulation) ergänzt.
 - **15 maßgeschneiderte skeuomorphe 19"-Hardware-Faceplates (`fx_faceplates.rs` & `fx_hw_widgets.rs`)**:

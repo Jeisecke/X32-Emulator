@@ -5,7 +5,9 @@ pub mod fx_dsp;
 pub mod rta;
 
 pub use biquad::Biquad;
-pub use engine::{DspEngine, MultitrackFrameProvider, SilentProvider, BLOCK_SIZE, SAMPLE_RATE};
+pub use engine::{
+    DspEngine, MultitrackFrameProvider, SilentProvider, UsbTapeHook, BLOCK_SIZE, SAMPLE_RATE,
+};
 
 #[cfg(test)]
 mod tests {
@@ -377,10 +379,9 @@ mod tests {
     #[test]
     fn all_33_fx_types_process_cleanly_and_meter_gr() {
         use std::f32::consts::PI;
-        use x32_core::FxSlot;
 
         for fx_type in FxType::ALL {
-            let mut slot = FxSlot::default_for_slot(0);
+            let mut slot = x32_core::FxSlot::default_for_slot(0);
             slot.fx_type = fx_type;
             slot.dyn_threshold_db = -18.0;
             slot.dyn_ratio = 8.0;
@@ -588,7 +589,6 @@ mod tests {
     #[test]
     fn reverb_mod_knob_audibly_modulates_tail() {
         use std::f32::consts::PI;
-        use x32_core::FxSlot;
 
         for fx_type in [
             FxType::VintageRoom,
@@ -597,7 +597,7 @@ mod tests {
             FxType::PlateReverb,
         ] {
             let run = |mod_depth: f32| -> Vec<f32> {
-                let mut slot = FxSlot::default_for_slot(0);
+                let mut slot = x32_core::FxSlot::default_for_slot(0);
                 slot.fx_type = fx_type;
                 slot.rev_pre_delay_ms = 8.0;
                 slot.rev_decay_s = 1.2;
@@ -902,5 +902,198 @@ mod tests {
             "1s of audio processing exceeded budget: {:?}",
             elapsed
         );
+    }
+
+    #[test]
+    fn phase1_new_fx_and_silence_floor() {
+        let new_types = [
+            FxType::ReverseReverb,
+            FxType::ChorusChamber,
+            FxType::FlangerChamber,
+            FxType::DelayChorus,
+            FxType::DelayFlanger,
+        ];
+        for fx_type in new_types {
+            let mut proc = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+            let mut slot = x32_core::FxSlot::default_for_slot(0);
+            slot.fx_type = fx_type;
+            slot.fx_active = true;
+            slot.fx_mix = 0.85;
+            slot.rev_decay_s = 0.45;
+            slot.dly_time_l_ms = 40.0;
+            slot.dly_time_r_ms = 60.0;
+            slot.combo_balance = 0.0;
+
+            let mut sil_sq = 0.0_f32;
+            for _ in 0..2048 {
+                let (ol, or) = proc.process_stereo(0.0, 0.0, &slot, SAMPLE_RATE);
+                assert!(ol.is_finite() && or.is_finite());
+                sil_sq += ol * ol + or * or;
+            }
+            let sil_rms = (sil_sq / 4096.0).sqrt();
+            assert!(sil_rms < 1e-5, "{fx_type:?} must stay silent when idle (got {sil_rms})");
+
+            let mut energy = 0.0_f32;
+            for i in 0..6000 {
+                let x = if i < 2000 {
+                    0.35 * (2.0 * PI * 440.0 * (i as f32 / SAMPLE_RATE)).sin()
+                } else {
+                    0.0
+                };
+                let (ol, or) = proc.process_stereo(x, x, &slot, SAMPLE_RATE);
+                assert!(ol.is_finite() && or.is_finite());
+                energy += ol * ol + or * or;
+            }
+            assert!(energy > 1.0, "{fx_type:?} must produce audible output (got {energy})");
+        }
+    }
+
+    #[test]
+    fn phase1_dual_insert_left_right_isolation_and_trueq_comp() {
+        let mut wd_proc = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+        let mut wd_slot = x32_core::FxSlot::default_for_slot(4);
+        wd_slot.fx_type = FxType::WaveDesigner;
+        wd_slot.insert_mode = true;
+        wd_slot.wd_gain_a = 6.0;
+        wd_slot.wd_gain_b = -6.0;
+        let out_a = wd_proc.process_mono_side(x32_core::InsertSide::LeftA, 0.25, &wd_slot, SAMPLE_RATE);
+        let out_b = wd_proc.process_mono_side(x32_core::InsertSide::RightB, 0.25, &wd_slot, SAMPLE_RATE);
+        assert!(out_a > 0.45, "LeftA must apply +6 dB gain (got {out_a})");
+        assert!(out_b < 0.15, "RightB must apply -6 dB gain (got {out_b})");
+
+        let mut raw = [0.0_f32; 31];
+        raw[16] = 6.0;
+        raw[17] = 6.0;
+        raw[18] = 6.0;
+        let eff = fx_dsp::trueq_compensated_gains(&raw);
+        assert!(eff[17] < 4.0 && eff[17] > 1.5, "TruEQ center band must be compensated (got {})", eff[17]);
+
+        let mut geq_proc = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
+        let mut geq_slot = x32_core::FxSlot::default_for_slot(4);
+        geq_slot.fx_type = FxType::DualGeq31;
+        geq_slot.geq_stereo_link = false;
+        geq_slot.geq_master_gain_a_db = 6.0;
+        geq_slot.geq_master_gain_b_db = -6.0;
+        let (gl, gr) = geq_proc.process_stereo(0.25, 0.25, &geq_slot, SAMPLE_RATE);
+        assert!(gl > 0.45 && gr < 0.15, "GEQ master gain A/B must scale L/R independently ({gl}, {gr})");
+    }
+
+    #[test]
+    fn channel_source_override_routes_alternate_input() {
+        let mut console = ConsoleState::default();
+        let pb = PatchbayState::default();
+        console.channels[0].fader = 0.0;
+        console.channels[1].source_override = x32_core::ChannelSource::LocalIn(0);
+        console.channels[1].fader = 0.75;
+        console.channels[1].main_st = true;
+        console.main_bus.lr_fader = 0.75;
+
+        let (_tx, rx) = bounded(4);
+        let (mtx, _mrx) = bounded(4);
+        let mut engine = DspEngine::new(console, pb, rx, mtx);
+        let mut src = SineProvider::new(1000.0, 0.4, 1 << 0);
+        let mut l = [0.0_f32; BLOCK_SIZE];
+        let mut r = [0.0_f32; BLOCK_SIZE];
+        for _ in 0..4 {
+            engine.process_block(&mut src, &mut l, &mut r);
+        }
+        assert!(rms(&l) > 0.1 && rms(&r) > 0.1, "Override LocalIn(0) on Ch 2 must reach Main LR");
+    }
+
+    #[test]
+    fn lcr_pan_mode_routes_center_to_mc_and_edges_to_lr() {
+        let mut console = ConsoleState::default();
+        let pb = PatchbayState::default();
+        console.lcr_pan_mode = true;
+        console.channels[0].fader = 0.75;
+        console.channels[0].main_st = true;
+        console.channels[0].pan = 0.0; // Center -> M/C only in LCR mode
+        console.main_bus.lr_fader = 0.75;
+        console.main_bus.mc_fader = 0.75;
+
+        let (tx, rx) = bounded(4);
+        let (mtx, _mrx) = bounded(4);
+        let mut engine = DspEngine::new(console.clone(), pb, rx, mtx);
+        let mut src = SineProvider::new(440.0, 0.5, 1 << 0);
+        let mut l = [0.0_f32; BLOCK_SIZE];
+        let mut r = [0.0_f32; BLOCK_SIZE];
+        for _ in 0..6 {
+            engine.process_block(&mut src, &mut l, &mut r);
+        }
+        let mc_center = engine.last_meters().main_mc_db;
+        let lr_center = engine.last_meters().main_lr_db[0];
+        assert!(mc_center > -20.0, "LCR center pan must drive M/C bus (got {mc_center} dB)");
+        assert!(lr_center < -60.0, "LCR center pan must silence L/R (got {lr_center} dB)");
+
+        console.channels[0].pan = -1.0; // Hard L
+        tx.send(x32_core::ConsoleCommand::UpdateConsole(Box::new(console))).unwrap();
+        for _ in 0..12 {
+            engine.process_block(&mut src, &mut l, &mut r);
+        }
+        assert!(engine.last_meters().main_lr_db[0] > -20.0, "LCR hard left must drive Main L");
+    }
+
+    #[test]
+    fn key_solo_outputs_sidechain_to_monitor() {
+        let mut console = ConsoleState::default();
+        let mut pb = PatchbayState::default();
+        pb.listen_point = ListenPoint::HeadphonesSolo;
+        console.channels[0].fader = 0.0; // Main path muted by fader
+        console.channels[0].gate.on = false;
+        console.channels[0].gate.key_solo = true;
+        console.channels[0].gate.filter_on = false;
+        console.monitor.monitor_level = 0.75;
+
+        let (_tx, rx) = bounded(4);
+        let (mtx, _mrx) = bounded(4);
+        let mut engine = DspEngine::new(console, pb, rx, mtx);
+        let mut src = SineProvider::new(1000.0, 0.5, 1 << 0);
+        let mut l = [0.0_f32; BLOCK_SIZE];
+        let mut r = [0.0_f32; BLOCK_SIZE];
+        for _ in 0..4 {
+            engine.process_block(&mut src, &mut l, &mut r);
+        }
+        assert!(rms(&l) > 0.2, "Key solo must output sidechain signal to monitor (got {})", rms(&l));
+    }
+
+    #[test]
+    fn monitor_delay_talkback_auto_dim_and_osc_matrix_dest() {
+        let mut console = ConsoleState::default();
+        let mut pb = PatchbayState::default();
+        pb.listen_point = ListenPoint::HeadphonesSolo;
+        console.channels[0].fader = 0.75;
+        console.channels[0].main_st = true;
+        console.main_bus.lr_fader = 0.75;
+        console.monitor.monitor_level = 0.75;
+        console.monitor.dim_att_db = 20.0;
+        console.monitor.talkback.auto_dim = true;
+        console.monitor.talkback.talk_a_on = false;
+        console.monitor.talkback.talk_a_dest_mask = 1 << 2; // MixBus 3
+        console.monitor.osc_on = true;
+        console.monitor.osc_use_alt = true;
+        console.monitor.osc_freq_alt_hz = 120.0;
+        console.monitor.osc_level_db = -12.0;
+        console.monitor.osc_dest = OutputSource::Matrix(1);
+
+        let (tx, rx) = bounded(4);
+        let (mtx, _mrx) = bounded(4);
+        let mut engine = DspEngine::new(console.clone(), pb, rx, mtx);
+        let mut src = SineProvider::new(500.0, 0.4, 1 << 0);
+        let mut l = [0.0_f32; BLOCK_SIZE];
+        let mut r = [0.0_f32; BLOCK_SIZE];
+        for _ in 0..4 {
+            engine.process_block(&mut src, &mut l, &mut r);
+        }
+        let rms_before = rms(&l);
+        assert!(engine.last_meters().matrix_db[1] > -30.0, "Oscillator must feed Matrix 2");
+
+        console.monitor.talkback.talk_a_on = true;
+        tx.send(x32_core::ConsoleCommand::UpdateConsole(Box::new(console))).unwrap();
+        for _ in 0..4 {
+            engine.process_block(&mut src, &mut l, &mut r);
+        }
+        let rms_dimmed = rms(&l);
+        assert!(rms_dimmed < rms_before * 0.2, "Talkback auto-dim must attenuate monitor ({rms_dimmed} vs {rms_before})");
+        assert!(engine.last_meters().bus_db[2] > -40.0, "Talkback A must inject into MixBus 3");
     }
 }

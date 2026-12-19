@@ -1,6 +1,9 @@
 use std::f32::consts::PI;
 
-use x32_core::{db_to_linear, linear_to_db, EqMode, FxSlot, FxType, ISO_31_BANDS_HZ};
+use x32_core::{
+    db_to_linear, linear_to_db, EqMode, FxSlot, FxType, InsertSide, DLY_FACTOR_MULTS,
+    ISO_31_BANDS_HZ,
+};
 
 use crate::biquad::Biquad;
 
@@ -62,6 +65,8 @@ pub struct ReverbProcessor {
     low_cut_r: Biquad,
     hi_cut_l: Biquad,
     hi_cut_r: Biquad,
+    hi_shelf_l: Biquad,
+    hi_shelf_r: Biquad,
     er_lp_l: f32,
     er_lp_r: f32,
     lfo_phase_a: f32,
@@ -69,6 +74,9 @@ pub struct ReverbProcessor {
     gate_env: f32,
     gate_hold_samples: usize,
     gate_gain: f32,
+    rev_env_buf_l: DelayLine,
+    rev_env_buf_r: DelayLine,
+    rev_env_phase: f32,
     noise_state: u32,
 }
 
@@ -120,6 +128,8 @@ impl ReverbProcessor {
             low_cut_r: Biquad::default(),
             hi_cut_l: Biquad::default(),
             hi_cut_r: Biquad::default(),
+            hi_shelf_l: Biquad::default(),
+            hi_shelf_r: Biquad::default(),
             er_lp_l: 0.0,
             er_lp_r: 0.0,
             lfo_phase_a: 0.0,
@@ -127,6 +137,9 @@ impl ReverbProcessor {
             gate_env: 0.0,
             gate_hold_samples: 0,
             gate_gain: 0.0,
+            rev_env_buf_l: DelayLine::new((1.1 * sample_rate) as usize + 64),
+            rev_env_buf_r: DelayLine::new((1.1 * sample_rate) as usize + 64),
+            rev_env_phase: 0.0,
             noise_state: 0x1234_5678,
         }
     }
@@ -188,13 +201,17 @@ impl ReverbProcessor {
 
         let is_vroom = slot.fx_type == FxType::VintageRoom;
         let is_vrev = slot.fx_type == FxType::VintageReverb;
+        let is_revrev = slot.fx_type == FxType::ReverseReverb;
         let vroom_freeze = is_vroom && slot.vroom_freeze;
         let vroom_size_norm = ((slot.vroom_size - 2.0) / 98.0).clamp(0.0, 1.0);
         let vroom_dens_norm = ((slot.vroom_density - 1.0) / 29.0).clamp(0.0, 1.0);
         let vroom_er_gain = (slot.vroom_er_level / 100.0).clamp(0.0, 1.0);
+        let diff_norm = (slot.rev_diff / 100.0).clamp(0.0, 1.0);
+        let dens_norm = (slot.rev_density / 100.0).clamp(0.0, 1.0);
+        let tail_gain_norm = (slot.rev_tail_gain / 100.0).clamp(0.0, 1.0);
 
         // Topology tuning per X32 Reverb algorithm:
-        // (len_scale, decay_max, mod_max_ms, ap_fb, er_mix, tail_mix, damp_scale)
+        // (len_scale, decay_min, decay_max, mod_max_ms, ap_fb, er_mix, tail_mix, damp_scale)
         let size = slot.rev_size.clamp(0.25, 1.35);
         let mod_depth = slot.rev_mod_depth.clamp(0.0, 1.0);
         let (len_scale, decay_min, decay_max, mod_ms, ap_fb, er_mix, tail_mix, damp_scale) =
@@ -214,9 +231,9 @@ impl ReverbProcessor {
                 FxType::PlateReverb => (
                     0.80 * (0.76 + 0.30 * size),
                     0.25,
-                    5.0,
+                    10.0,
                     mod_depth * 1.4,
-                    0.68,
+                    0.46 + 0.30 * diff_norm,
                     0.08,
                     1.00,
                     1.10,
@@ -235,32 +252,43 @@ impl ReverbProcessor {
                 // Ambience: natural close room reflections with soft short tail
                 FxType::Ambience => (
                     0.56 * (0.68 + 0.42 * size),
-                    0.25,
-                    1.8,
+                    0.20,
+                    5.0,
                     mod_depth * 1.3,
-                    0.52,
-                    0.62,
-                    0.56,
+                    0.36 + 0.32 * diff_norm,
+                    0.65,
+                    0.25 + 0.75 * tail_gain_norm,
                     0.85,
                 ),
-                // Gated Reverb: dense 80s drum chamber with envelope gate (rev_mod_depth acts as HOLD)
+                // Gated Reverb: dense 80s drum chamber with envelope gate
                 FxType::GatedReverb => (
                     0.76 * (0.72 + 0.36 * size),
-                    0.25,
+                    0.15,
                     4.0,
                     0.45,
-                    0.64,
-                    0.22,
+                    0.42 + 0.34 * diff_norm,
+                    0.18 + 0.25 * dens_norm,
                     0.96,
                     0.95,
                 ),
-                // Hall Reverb: spacious concert hall
+                // Reverse Reverb (480L): diffused chamber feeding a rising reverse-envelope buffer
+                FxType::ReverseReverb => (
+                    0.82 * (0.74 + 0.30 * size),
+                    0.15,
+                    1.2,
+                    0.55,
+                    0.45 + 0.32 * diff_norm,
+                    0.14,
+                    1.00,
+                    0.95,
+                ),
+                // Hall Reverb / Combo Chambers: spacious concert hall
                 _ => (
                     1.02 * (0.74 + 0.36 * size),
                     0.25,
-                    6.0,
+                    10.0,
                     mod_depth * 1.8,
-                    0.60,
+                    0.40 + 0.32 * diff_norm,
                     0.18,
                     0.96,
                     0.95,
@@ -365,7 +393,7 @@ impl ReverbProcessor {
         } else if is_vrev {
             LO_MULTS[(slot.vrev_lo_mult_idx as usize).min(3)]
         } else {
-            1.0
+            slot.rev_bass_mult.clamp(0.25, 4.0)
         };
         let hi_mult = if is_vroom {
             HI_MULTS[(slot.vroom_hi_mult_idx as usize).min(3)]
@@ -380,7 +408,12 @@ impl ReverbProcessor {
             (slot.rev_damp_hz * damp_scale).clamp(600.0, 18000.0)
         };
         let damp_coeff = (-2.0 * PI * damp_hz / sample_rate).exp();
-        let lo_xover_coeff = (-2.0 * PI * 300.0 / sample_rate).exp();
+        let xover_hz = if is_vroom || is_vrev {
+            300.0
+        } else {
+            slot.rev_xover_hz.clamp(50.0, 500.0)
+        };
+        let lo_xover_coeff = (-2.0 * PI * xover_hz / sample_rate).exp();
         let mod_samples = mod_ms * 0.001 * sample_rate;
         let max_fdn_delay = (self.fdn_lines[0].buf.len() - 4) as f32;
 
@@ -401,7 +434,7 @@ impl ReverbProcessor {
                 self.fdn_dc_x[i] = tap;
                 self.fdn_dc_y[i] = dc;
                 damped[i] = (dc * 0.9992).tanh();
-            } else if is_vroom || is_vrev {
+            } else if is_vroom || is_vrev || matches!(slot.fx_type, FxType::PlateReverb | FxType::HallReverb) {
                 let fb_main = 10.0_f32.powf(-3.0 * rt / decay).clamp(0.10, 0.985);
                 let fb_lo = 10.0_f32.powf(-3.0 * rt / (decay * lo_mult).max(0.08)).clamp(0.10, 0.985);
                 self.fdn_damp[i] = tap * (1.0 - damp_coeff) + self.fdn_damp[i] * damp_coeff;
@@ -482,33 +515,102 @@ impl ReverbProcessor {
                     out_r = (out_r * 1.03).tanh() - n;
                 }
             }
+        } else {
+            // Hi Cut, High Shelf (Gated/Reverse), Stereo Spread & Output Level for Hall/Plate/Ambience/Gated/Reverse
+            let hc = slot.rev_hi_cut_hz.clamp(1000.0, 20_000.0);
+            self.hi_cut_l.update(EqMode::HCut, hc, 0.0, 0.707, sample_rate);
+            self.hi_cut_r.update(EqMode::HCut, hc, 0.0, 0.707, sample_rate);
+            out_l = self.hi_cut_l.process(out_l);
+            out_r = self.hi_cut_r.process(out_r);
+            if matches!(slot.fx_type, FxType::GatedReverb | FxType::ReverseReverb) {
+                let sf = slot.rev_hi_shelf_hz.clamp(1000.0, 16_000.0);
+                let sg = slot.rev_hi_shelf_db.clamp(-12.0, 12.0);
+                if sg.abs() > 0.05 {
+                    self.hi_shelf_l.update(EqMode::HShv, sf, sg, 0.707, sample_rate);
+                    self.hi_shelf_r.update(EqMode::HShv, sf, sg, 0.707, sample_rate);
+                    out_l = self.hi_shelf_l.process(out_l);
+                    out_r = self.hi_shelf_r.process(out_r);
+                }
+                let spread = (slot.rev_spread / 50.0).clamp(0.0, 1.0);
+                let mid = (out_l + out_r) * 0.5;
+                let side = (out_l - out_r) * 0.5 * (0.4 + spread * 1.1);
+                out_l = mid + side;
+                out_r = mid - side;
+            }
+            let lvl = db_to_linear(slot.rev_level_db.clamp(-12.0, 12.0));
+            out_l *= lvl;
+            out_r *= lvl;
         }
 
         if slot.fx_type == FxType::GatedReverb {
             let level = in_l.abs().max(in_r.abs());
             self.gate_env = self.gate_env * 0.992 + level * 0.008;
-            let hold_len = ((0.05 + mod_depth * 0.40) * sample_rate) as usize;
+            let hold_s = (slot.rev_decay_s.clamp(0.14, 1.2) * 0.5 + mod_depth * 0.25).clamp(0.05, 0.9);
+            let hold_len = (hold_s * sample_rate) as usize;
             if self.gate_env > 0.004 {
                 self.gate_hold_samples = hold_len;
             } else if self.gate_hold_samples > 0 {
                 self.gate_hold_samples -= 1;
             }
             let target_gate = if self.gate_hold_samples > 0 { 1.0 } else { 0.0 };
-            let coeff = if target_gate > self.gate_gain { 0.96 } else { 0.996 };
+            let atk_c = (-1.0 / ((slot.rev_attack_ms.max(0.5)) * 0.001 * sample_rate)).exp();
+            let coeff = if target_gate > self.gate_gain { atk_c } else { 0.996 };
             self.gate_gain = coeff * self.gate_gain + (1.0 - coeff) * target_gate;
             out_l *= self.gate_gain;
             out_r *= self.gate_gain;
+        } else if is_revrev {
+            // Reverse Reverb (480L): diffused multi-tap reverse swell reading backwards within active window
+            let env_in = out_l.abs().max(out_r.abs());
+            self.rev_env_buf_l.push(out_l);
+            self.rev_env_buf_r.push(out_r);
+            let rev_len_s = slot.rev_decay_s.clamp(0.148, 0.961);
+            let rise_norm = (slot.rev_rise_ms.clamp(10.0, 500.0) / 500.0).clamp(0.1, 1.0);
+            let win_samp = (rev_len_s * sample_rate).clamp(2048.0, (self.rev_env_buf_l.buf.len() - 16) as f32);
+            if env_in > 1e-6 || self.gate_env > 1e-6 {
+                self.gate_env = self.gate_env * 0.998 + env_in * 0.002;
+                let phase_step = 1.0 / (win_samp * 0.5).max(512.0);
+                self.rev_env_phase = (self.rev_env_phase + phase_step) % 1.0;
+                // Layered dual reverse-envelope taps ensure immediate audible swell with zero dead gap
+                let p0 = self.rev_env_phase;
+                let p1 = (p0 + 0.5) % 1.0;
+                let shape = |p: f32| -> f32 {
+                    if p < 0.88 {
+                        (p / 0.88).powf(1.2 + rise_norm * 1.8)
+                    } else {
+                        ((1.0 - p) / 0.12).clamp(0.0, 1.0)
+                    }
+                };
+                let max_tap = (win_samp * 0.25).min(6000.0);
+                let d0 = 4.0 + (1.0 - p0) * max_tap;
+                let d1 = 4.0 + (1.0 - p1) * max_tap;
+                let w0 = shape(p0);
+                let w1 = shape(p1);
+                let rev_l = (self.rev_env_buf_l.read_frac(d0) * w0 + self.rev_env_buf_l.read_frac(d1) * w1) * 0.95;
+                let rev_r = (self.rev_env_buf_r.read_frac(d0) * w0 + self.rev_env_buf_r.read_frac(d1) * w1) * 0.95;
+                // Blend subtle immediate onset with rising reverse swell for musical feel
+                out_l = out_l * 0.25 + rev_l * 1.15;
+                out_r = out_r * 0.25 + rev_r * 1.15;
+            } else {
+                out_l = 0.0;
+                out_r = 0.0;
+            }
         }
 
         (out_l, out_r)
     }
 }
 
-/// Stereo, 3-Tap, and Modulation Delay processor.
+/// Stereo, 3-Tap, Modulation, and Combo Pattern Delay processor (up to 3000 ms).
 #[derive(Debug, Clone)]
 pub struct StereoDelayProcessor {
     line_l: DelayLine,
     line_r: DelayLine,
+    in_lo_cut_l: Biquad,
+    in_lo_cut_r: Biquad,
+    in_hi_cut_l: Biquad,
+    in_hi_cut_r: Biquad,
+    fb_lo_cut_l: Biquad,
+    fb_lo_cut_r: Biquad,
     hi_cut_l: Biquad,
     hi_cut_r: Biquad,
     mod_phase: f32,
@@ -516,10 +618,16 @@ pub struct StereoDelayProcessor {
 
 impl StereoDelayProcessor {
     pub fn new(sample_rate: f32) -> Self {
-        let max_samples = (2.2 * sample_rate) as usize;
+        let max_samples = (3.2 * sample_rate) as usize;
         Self {
             line_l: DelayLine::new(max_samples),
             line_r: DelayLine::new(max_samples),
+            in_lo_cut_l: Biquad::default(),
+            in_lo_cut_r: Biquad::default(),
+            in_hi_cut_l: Biquad::default(),
+            in_hi_cut_r: Biquad::default(),
+            fb_lo_cut_l: Biquad::default(),
+            fb_lo_cut_r: Biquad::default(),
             hi_cut_l: Biquad::default(),
             hi_cut_r: Biquad::default(),
             mod_phase: 0.0,
@@ -533,23 +641,42 @@ impl StereoDelayProcessor {
         slot: &FxSlot,
         sample_rate: f32,
     ) -> (f32, f32) {
-        self.hi_cut_l.update(
-            EqMode::HCut,
-            slot.dly_hi_cut_hz.clamp(400.0, sample_rate * 0.45),
-            0.0,
-            0.707,
-            sample_rate,
-        );
-        self.hi_cut_r.update(
-            EqMode::HCut,
-            slot.dly_hi_cut_hz.clamp(400.0, sample_rate * 0.45),
-            0.0,
-            0.707,
-            sample_rate,
-        );
+        let lo_c = slot.dly_lo_cut_hz.clamp(10.0, 500.0);
+        let in_hc = slot.dly_hi_cut_hz.clamp(400.0, sample_rate * 0.45);
+        let fb_lc = slot.dly_feed_lo_cut_hz.clamp(10.0, 500.0);
+        let fb_hc = slot.dly_feed_hi_cut_hz.clamp(200.0, sample_rate * 0.45);
 
-        let mut dl = (slot.dly_time_l_ms.clamp(5.0, 2000.0) * 0.001) * sample_rate;
-        let mut dr = (slot.dly_time_r_ms.clamp(5.0, 2000.0) * 0.001) * sample_rate;
+        self.in_lo_cut_l.update(EqMode::LCut, lo_c, 0.0, 0.707, sample_rate);
+        self.in_lo_cut_r.update(EqMode::LCut, lo_c, 0.0, 0.707, sample_rate);
+        self.in_hi_cut_l.update(EqMode::HCut, in_hc, 0.0, 0.707, sample_rate);
+        self.in_hi_cut_r.update(EqMode::HCut, in_hc, 0.0, 0.707, sample_rate);
+        self.fb_lo_cut_l.update(EqMode::LCut, fb_lc, 0.0, 0.707, sample_rate);
+        self.fb_lo_cut_r.update(EqMode::LCut, fb_lc, 0.0, 0.707, sample_rate);
+        self.hi_cut_l.update(EqMode::HCut, fb_hc, 0.0, 0.707, sample_rate);
+        self.hi_cut_r.update(EqMode::HCut, fb_hc, 0.0, 0.707, sample_rate);
+
+        let src_l = self.in_hi_cut_l.process(self.in_lo_cut_l.process(in_l));
+        let src_r = self.in_hi_cut_r.process(self.in_lo_cut_r.process(in_r));
+
+        let fl = DLY_FACTOR_MULTS[(slot.dly_factor_l_idx as usize).min(DLY_FACTOR_MULTS.len() - 1)];
+        let fr = DLY_FACTOR_MULTS[(slot.dly_factor_r_idx as usize).min(DLY_FACTOR_MULTS.len() - 1)];
+        let off_ms = slot.dly_offset_lr_ms.clamp(-100.0, 100.0);
+
+        let is_combo = matches!(
+            slot.fx_type,
+            FxType::DelayChamber | FxType::DelayChorus | FxType::DelayFlanger
+        );
+        let base_l_ms = slot.dly_time_l_ms.clamp(5.0, 3000.0);
+        let base_r_ms = if is_combo {
+            // Rhythmic pattern ratio for D-Two style combo delays
+            const PAT_R: [f32; 12] = [1.0, 0.75, 0.5, 0.667, 1.5, 0.333, 0.875, 1.25, 0.6, 0.4, 0.9, 1.333];
+            (base_l_ms * PAT_R[(slot.dly_pattern_idx as usize).min(11)]).clamp(5.0, 3000.0)
+        } else {
+            slot.dly_time_r_ms.clamp(5.0, 3000.0)
+        };
+
+        let mut dl = ((base_l_ms * fl + off_ms.min(0.0).abs()).clamp(2.0, 3000.0) * 0.001) * sample_rate;
+        let mut dr = ((base_r_ms * fr + off_ms.max(0.0)).clamp(2.0, 3000.0) * 0.001) * sample_rate;
 
         if slot.fx_type == FxType::ModulationDelay {
             self.mod_phase += (2.0 * PI * slot.cho_rate_hz.clamp(0.1, 6.0)) / sample_rate;
@@ -561,74 +688,175 @@ impl StereoDelayProcessor {
             dr = (dr + mod_samp * (self.mod_phase + PI * 0.5).sin()).max(4.0);
         }
 
-        let mut tap_l = self.hi_cut_l.process(self.line_l.read_frac(dl));
-        let mut tap_r = self.hi_cut_r.process(self.line_r.read_frac(dr));
+        let raw_l = self.line_l.read_frac(dl);
+        let raw_r = self.line_r.read_frac(dr);
+        let mut fb_sig_l = self.hi_cut_l.process(self.fb_lo_cut_l.process(raw_l));
+        let mut fb_sig_r = self.hi_cut_r.process(self.fb_lo_cut_r.process(raw_r));
+        let mut tap_l = raw_l;
+        let mut tap_r = raw_r;
 
         if slot.fx_type == FxType::ThreeTapDelay {
-            let d_center = dl * slot.dly_tap3_factor.clamp(0.15, 0.95);
-            let center_tap =
-                0.5 * (self.line_l.read_frac(d_center) + self.line_r.read_frac(d_center));
-            tap_l = tap_l * 0.78 + center_tap * 0.45;
-            tap_r = tap_r * 0.78 + center_tap * 0.45;
+            let base_d = (base_l_ms * 0.001 * sample_rate).clamp(4.0, (self.line_l.buf.len() - 4) as f32);
+            let da = (base_d * slot.dly_tap_a_factor.clamp(0.125, 2.0)).clamp(4.0, (self.line_l.buf.len() - 4) as f32);
+            let db = (base_d * slot.dly_tap_b_factor.clamp(0.125, 2.0)).clamp(4.0, (self.line_l.buf.len() - 4) as f32);
+            let mono_in = 0.5 * (src_l + src_r);
+            let t_base = if slot.dly_mono { 0.5 * (self.line_l.read_frac(base_d) + self.line_r.read_frac(base_d)) } else { self.line_l.read_frac(base_d) };
+            let t_a = 0.5 * (self.line_l.read_frac(da) + self.line_r.read_frac(da));
+            let t_b = 0.5 * (self.line_l.read_frac(db) + self.line_r.read_frac(db));
+            let pan_lr = |p: f32| -> (f32, f32) {
+                let p = p.clamp(-1.0, 1.0);
+                (((1.0 - p) * 0.5).sqrt(), ((1.0 + p) * 0.5).sqrt())
+            };
+            let (bl, br) = pan_lr(slot.dly_base_pan);
+            let (al, ar) = pan_lr(slot.dly_tap_a_pan);
+            let (cl, cr) = pan_lr(slot.dly_tap_b_pan);
+            tap_l = t_base * slot.dly_base_gain * bl + t_a * slot.dly_tap_a_gain * al + t_b * slot.dly_tap_b_gain * cl;
+            tap_r = t_base * slot.dly_base_gain * br + t_a * slot.dly_tap_a_gain * ar + t_b * slot.dly_tap_b_gain * cr;
+            fb_sig_l = self.hi_cut_l.process(self.fb_lo_cut_l.process(if slot.dly_mono { mono_in * 0.0 + t_base } else { raw_l }));
+            fb_sig_r = self.hi_cut_r.process(self.fb_lo_cut_r.process(if slot.dly_mono { t_base } else { raw_r }));
         }
 
-        let fb = slot.dly_feedback.clamp(0.0, 0.88);
-        let xfb = slot.dly_cross_fb.clamp(0.0, 0.55);
+        let fb_l = slot.dly_feedback.clamp(0.0, 0.92);
+        let fb_r = if is_combo || slot.fx_type == FxType::ThreeTapDelay {
+            fb_l
+        } else {
+            slot.dly_feed_r.clamp(0.0, 0.92)
+        };
+        let xfb = slot.dly_cross_fb.clamp(0.0, 0.65);
 
-        self.line_l.push(in_l + tap_l * fb + tap_r * xfb);
-        self.line_r.push(in_r + tap_r * fb + tap_l * xfb);
+        match slot.dly_mode {
+            // X: ping-pong cross-fed stereo delay
+            1 => {
+                self.line_l.push(src_l + fb_sig_r * fb_l);
+                self.line_r.push(src_r + fb_sig_l * fb_r);
+            }
+            // M: mono-summed input, alternating stereo echo
+            2 => {
+                let m = 0.5 * (src_l + src_r);
+                self.line_l.push(m + fb_sig_l * fb_l + fb_sig_r * xfb);
+                self.line_r.push(m + fb_sig_r * fb_r + fb_sig_l * xfb);
+            }
+            // ST: true stereo dual delay with cross-feedback
+            _ => {
+                self.line_l.push(src_l + fb_sig_l * fb_l + fb_sig_r * xfb);
+                self.line_r.push(src_r + fb_sig_r * fb_r + fb_sig_l * xfb);
+            }
+        }
 
-        (tap_l, tap_r)
+        let dry = slot.dly_dry.clamp(0.0, 1.0);
+        let mix = slot.fx_mix.clamp(0.0, 1.0);
+        if slot.fx_type == FxType::ThreeTapDelay {
+            (in_l * dry + tap_l * mix, in_r * dry + tap_r * mix)
+        } else if is_combo {
+            (tap_l, tap_r)
+        } else {
+            (in_l * dry + tap_l * mix, in_r * dry + tap_r * mix)
+        }
     }
 }
 
-/// Modulation & Pitch processor: Dimensional Chorus, Flanger, 4-stage Phaser, Tremolo/Panner, Granular Pitch Shifter.
+/// Modulation & Pitch processor: Dimensional Chorus, Flanger, up to 12-stage Phaser, Tremolo/Panner,
+/// independent-L/R Granular Pitch Shifter, inertial Leslie Rotary Speaker, and 2/4-pole multi-mode Mood Filter.
 #[derive(Debug, Clone)]
 pub struct ModulationProcessor {
     line_l: DelayLine,
     line_r: DelayLine,
+    pitch_pre_l: DelayLine,
+    pitch_pre_r: DelayLine,
     pitch_buf_l: DelayLine,
     pitch_buf_r: DelayLine,
+    lo_cut_l: Biquad,
+    lo_cut_r: Biquad,
+    hi_cut_l: Biquad,
+    hi_cut_r: Biquad,
     phase: f32,
     rotary_phase_bass: f32,
-    grain_phase: f32,
+    rotary_cur_speed: f32,
+    grain_phase_l: f32,
+    grain_phase_r: f32,
     fb_l: f32,
     fb_r: f32,
-    ap_l: [f32; 4],
-    ap_r: [f32; 4],
+    ap_l: [f32; 12],
+    ap_r: [f32; 12],
     rotary_lp_l: f32,
     rotary_lp_r: f32,
     mood_env: f32,
     mood_s1_l: f32,
     mood_s2_l: f32,
+    mood_s3_l: f32,
+    mood_s4_l: f32,
     mood_s1_r: f32,
     mood_s2_r: f32,
+    mood_s3_r: f32,
+    mood_s4_r: f32,
+    rng_state: u32,
 }
 
 impl ModulationProcessor {
     const PITCH_WIN_SAMPLES: f32 = 2048.0;
 
     pub fn new(sample_rate: f32) -> Self {
-        let max_samples = (0.08 * sample_rate) as usize + 32;
+        let max_samples = (0.09 * sample_rate) as usize + 32;
+        let pre_pitch = (0.52 * sample_rate) as usize + 32;
         Self {
             line_l: DelayLine::new(max_samples),
             line_r: DelayLine::new(max_samples),
+            pitch_pre_l: DelayLine::new(pre_pitch),
+            pitch_pre_r: DelayLine::new(pre_pitch),
             pitch_buf_l: DelayLine::new(4096),
             pitch_buf_r: DelayLine::new(4096),
+            lo_cut_l: Biquad::default(),
+            lo_cut_r: Biquad::default(),
+            hi_cut_l: Biquad::default(),
+            hi_cut_r: Biquad::default(),
             phase: 0.0,
             rotary_phase_bass: 0.0,
-            grain_phase: 0.0,
+            rotary_cur_speed: 0.7,
+            grain_phase_l: 0.0,
+            grain_phase_r: 0.0,
             fb_l: 0.0,
             fb_r: 0.0,
-            ap_l: [0.0; 4],
-            ap_r: [0.0; 4],
+            ap_l: [0.0; 12],
+            ap_r: [0.0; 12],
             rotary_lp_l: 0.0,
             rotary_lp_r: 0.0,
             mood_env: 0.0,
             mood_s1_l: 0.0,
             mood_s2_l: 0.0,
+            mood_s3_l: 0.0,
+            mood_s4_l: 0.0,
             mood_s1_r: 0.0,
             mood_s2_r: 0.0,
+            mood_s3_r: 0.0,
+            mood_s4_r: 0.0,
+            rng_state: 0x9E37_79B9,
+        }
+    }
+
+    #[inline]
+    fn eval_wave(&mut self, phase: f32, wave_idx: u8) -> f32 {
+        let p = phase.rem_euclid(2.0 * PI);
+        let u = p / (2.0 * PI);
+        match wave_idx {
+            // 0: Sine
+            0 => p.sin(),
+            // 1: Triangle
+            1 => if u < 0.5 { 4.0 * u - 1.0 } else { 3.0 - 4.0 * u },
+            // 2: Saw Up
+            2 => 2.0 * u - 1.0,
+            // 3: Saw Down
+            3 => 1.0 - 2.0 * u,
+            // 4: Square
+            4 => if u < 0.5 { 1.0 } else { -1.0 },
+            // 5: Pulse (25%)
+            5 => if u < 0.25 { 1.0 } else { -1.0 },
+            // 6: Random S&H
+            _ => {
+                if u < 0.005 {
+                    self.rng_state = self.rng_state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                }
+                (self.rng_state as f32 / u32::MAX as f32) * 2.0 - 1.0
+            }
         }
     }
 
@@ -639,59 +867,103 @@ impl ModulationProcessor {
         slot: &FxSlot,
         sample_rate: f32,
     ) -> (f32, f32) {
-        let rate = slot.cho_rate_hz.clamp(0.05, 12.0);
+        let rect = in_l.abs().max(in_r.abs());
+        let env_atk = (-1.0 / (slot.mod_attack_ms.clamp(1.0, 1000.0) * 0.001 * sample_rate)).exp();
+        let env_rel = (-1.0 / (slot.mod_release_ms.clamp(5.0, 2000.0) * 0.001 * sample_rate)).exp();
+        let env_c = if rect > self.mood_env { env_atk } else { env_rel };
+        self.mood_env = env_c * self.mood_env + (1.0 - env_c) * rect;
+
+        let env_spd_mult = (1.0 + (slot.mod_env_spd / 100.0) * self.mood_env * 6.0).clamp(0.15, 6.0);
+        let rate = (slot.cho_rate_hz.clamp(0.05, 12.0) * env_spd_mult).clamp(0.05, 18.0);
         self.phase += (2.0 * PI * rate) / sample_rate;
         if self.phase > 2.0 * PI {
             self.phase -= 2.0 * PI;
         }
         let mix = slot.cho_mix.clamp(0.0, 1.0);
         let depth = slot.cho_depth.clamp(0.0, 1.0);
+        let phase_off = slot.mod_phase_deg.clamp(0.0, 180.0).to_radians();
+
+        let is_chorus = matches!(
+            slot.fx_type,
+            FxType::VintageChorus | FxType::ChorusChamber | FxType::DelayChorus
+        );
+        let is_flanger = matches!(
+            slot.fx_type,
+            FxType::StereoFlanger | FxType::FlangerChamber | FxType::DelayFlanger
+        );
+
+        if is_chorus {
+            let lc = slot.mod_lo_cut_hz.clamp(10.0, 500.0);
+            let hc = slot.mod_hi_cut_hz.clamp(400.0, sample_rate * 0.45);
+            self.lo_cut_l.update(EqMode::LCut, lc, 0.0, 0.707, sample_rate);
+            self.lo_cut_r.update(EqMode::LCut, lc, 0.0, 0.707, sample_rate);
+            self.hi_cut_l.update(EqMode::HCut, hc, 0.0, 0.707, sample_rate);
+            self.hi_cut_r.update(EqMode::HCut, hc, 0.0, 0.707, sample_rate);
+            let xl = self.hi_cut_l.process(self.lo_cut_l.process(in_l));
+            let xr = self.hi_cut_r.process(self.lo_cut_r.process(in_r));
+            self.line_l.push(xl);
+            self.line_r.push(xr);
+            let wl_ms = (slot.mod_width_l.clamp(0.0, 100.0) / 100.0) * 10.0 * depth.max(0.25);
+            let wr_ms = (slot.mod_width_r.clamp(0.0, 100.0) / 100.0) * 10.0 * depth.max(0.25);
+            let dl_ms = slot.mod_delay_l.clamp(0.5, 45.0);
+            let dr_ms = slot.mod_delay_r.clamp(0.5, 45.0);
+            let w_l = self.eval_wave(self.phase, slot.mod_wave_idx);
+            let w_r = self.eval_wave(self.phase + phase_off, slot.mod_wave_idx);
+            let wet_l = self.line_l.read_frac((dl_ms + wl_ms * (0.5 + 0.5 * w_l)).clamp(0.5, 75.0) * 0.001 * sample_rate);
+            let wet_r = self.line_r.read_frac((dr_ms + wr_ms * (0.5 + 0.5 * w_r)).clamp(0.5, 75.0) * 0.001 * sample_rate);
+            let spread = (slot.mod_spread / 100.0).clamp(0.0, 1.0);
+            let m = 0.5 * (wet_l + wet_r);
+            let s = 0.5 * (wet_l - wet_r) * (0.4 + spread * 0.9);
+            let out_l = m + s;
+            let out_r = m - s;
+            return (in_l * (1.0 - mix) + out_l * mix, in_r * (1.0 - mix) + out_r * mix);
+        }
+
+        if is_flanger {
+            let fb = slot.mod_feedback.clamp(-0.90, 0.90);
+            let lc = slot.mod_lo_cut_hz.clamp(10.0, 500.0);
+            let hc = slot.mod_hi_cut_hz.clamp(400.0, sample_rate * 0.45);
+            self.lo_cut_l.update(EqMode::LCut, lc, 0.0, 0.707, sample_rate);
+            self.lo_cut_r.update(EqMode::LCut, lc, 0.0, 0.707, sample_rate);
+            self.hi_cut_l.update(EqMode::HCut, hc, 0.0, 0.707, sample_rate);
+            self.hi_cut_r.update(EqMode::HCut, hc, 0.0, 0.707, sample_rate);
+            let fb_l = self.hi_cut_l.process(self.lo_cut_l.process(self.fb_l));
+            let fb_r = self.hi_cut_r.process(self.lo_cut_r.process(self.fb_r));
+            self.line_l.push(in_l + fb_l * fb);
+            self.line_r.push(in_r + fb_r * fb);
+            let w_l = self.eval_wave(self.phase, slot.mod_wave_idx);
+            let w_r = self.eval_wave(self.phase + phase_off, slot.mod_wave_idx);
+            let sweep_l = (0.4 + slot.mod_delay_l.clamp(0.4, 20.0) * 0.4 + (slot.mod_width_l / 100.0) * 6.5 * (0.5 + 0.5 * w_l)).clamp(0.4, 40.0);
+            let sweep_r = (0.4 + slot.mod_delay_r.clamp(0.4, 20.0) * 0.4 + (slot.mod_width_r / 100.0) * 6.5 * (0.5 + 0.5 * w_r)).clamp(0.4, 40.0);
+            let wet_l = self.line_l.read_frac(sweep_l * 0.001 * sample_rate);
+            let wet_r = self.line_r.read_frac(sweep_r * 0.001 * sample_rate);
+            self.fb_l = wet_l;
+            self.fb_r = wet_r;
+            return (
+                in_l * (1.0 - mix * 0.5) + wet_l * (mix * 0.5),
+                in_r * (1.0 - mix * 0.5) + wet_r * (mix * 0.5),
+            );
+        }
 
         match slot.fx_type {
-            FxType::VintageChorus => {
-                self.line_l.push(in_l);
-                self.line_r.push(in_r);
-                let depth_ms = depth * 8.0;
-                let mod_l = 11.0 + depth_ms * self.phase.sin();
-                let mod_r = 11.0 + depth_ms * (self.phase + PI * 0.5).sin();
-                let wet_l = self.line_l.read_frac(mod_l * 0.001 * sample_rate);
-                let wet_r = self.line_r.read_frac(mod_r * 0.001 * sample_rate);
-                (
-                    in_l * (1.0 - mix) + wet_l * mix,
-                    in_r * (1.0 - mix) + wet_r * mix,
-                )
-            }
-            FxType::StereoFlanger => {
-                let fb = slot.mod_feedback.clamp(-0.85, 0.85);
-                self.line_l.push(in_l + self.fb_l * fb);
-                self.line_r.push(in_r + self.fb_r * fb);
-                let sweep_ms = 0.6 + depth * 6.5 * (0.5 + 0.5 * self.phase.sin());
-                let sweep_r_ms = 0.6 + depth * 6.5 * (0.5 + 0.5 * (self.phase + PI * 0.4).sin());
-                let wet_l = self.line_l.read_frac(sweep_ms * 0.001 * sample_rate);
-                let wet_r = self.line_r.read_frac(sweep_r_ms * 0.001 * sample_rate);
-                self.fb_l = wet_l;
-                self.fb_r = wet_r;
-                (
-                    in_l * (1.0 - mix * 0.5) + wet_l * (mix * 0.5),
-                    in_r * (1.0 - mix * 0.5) + wet_r * (mix * 0.5),
-                )
-            }
             FxType::StereoPhaser => {
-                let res = slot.mod_feedback.clamp(0.0, 0.82);
-                let lfo_l = 0.5 + 0.5 * self.phase.sin();
-                let lfo_r = 0.5 + 0.5 * (self.phase + PI * 0.5).sin();
-                let min_hz = 220.0;
-                let max_hz = slot.mod_tone_hz.clamp(800.0, 6000.0);
-                let fc_l = min_hz + (max_hz - min_hz) * depth * lfo_l;
-                let fc_r = min_hz + (max_hz - min_hz) * depth * lfo_r;
+                let res = slot.mod_feedback.clamp(0.0, 0.85);
+                let env_oct = (slot.mod_env_mod / 100.0) * self.mood_env * 6.0;
+                let w_l = 0.5 + 0.5 * self.eval_wave(self.phase, slot.mod_wave_idx);
+                let w_r = 0.5 + 0.5 * self.eval_wave(self.phase + phase_off, slot.mod_wave_idx);
+                let min_hz = 160.0;
+                let max_hz = slot.mod_tone_hz.clamp(600.0, 8000.0);
+                let fc_l = ((min_hz + (max_hz - min_hz) * depth * w_l) * 2.0_f32.powf(env_oct)).clamp(80.0, 14_000.0);
+                let fc_r = ((min_hz + (max_hz - min_hz) * depth * w_r) * 2.0_f32.powf(env_oct)).clamp(80.0, 14_000.0);
                 let a_l = ((PI * fc_l / sample_rate).tan() - 1.0)
                     / ((PI * fc_l / sample_rate).tan() + 1.0);
                 let a_r = ((PI * fc_r / sample_rate).tan() - 1.0)
                     / ((PI * fc_r / sample_rate).tan() + 1.0);
+                let stages = (slot.mod_stages as usize).clamp(2, 12);
 
                 let mut y_l = in_l + self.fb_l * res;
                 let mut y_r = in_r + self.fb_r * res;
-                for st in 0..4 {
+                for st in 0..stages {
                     let out_l = -a_l * y_l + self.ap_l[st];
                     self.ap_l[st] = y_l + a_l * out_l;
                     y_l = out_l;
@@ -708,37 +980,55 @@ impl ModulationProcessor {
                 )
             }
             FxType::TremoloPanner => {
-                let pan_spread = slot.mod_feedback.clamp(0.0, 1.0) * PI;
-                let mod_l = 1.0 - depth * (0.5 + 0.5 * self.phase.sin());
-                let mod_r = 1.0 - depth * (0.5 + 0.5 * (self.phase + pan_spread).sin());
-                let wet_l = in_l * mod_l;
-                let wet_r = in_r * mod_r;
+                let env_depth = (depth + (slot.mod_env_mod / 100.0) * self.mood_env * 2.0).clamp(0.0, 1.0);
+                let w_l = 0.5 + 0.5 * self.eval_wave(self.phase, slot.mod_wave_idx);
+                let w_r = 0.5 + 0.5 * self.eval_wave(self.phase + phase_off, slot.mod_wave_idx);
+                let wet_l = in_l * (1.0 - env_depth * w_l);
+                let wet_r = in_r * (1.0 - env_depth * w_r);
                 (
                     in_l * (1.0 - mix) + wet_l * mix,
                     in_r * (1.0 - mix) + wet_r * mix,
                 )
             }
             FxType::StereoPitch => {
-                self.pitch_buf_l.push(in_l);
-                self.pitch_buf_r.push(in_r);
+                let lc = slot.mod_lo_cut_hz.clamp(10.0, 500.0);
+                let hc = slot.mod_hi_cut_hz.clamp(400.0, sample_rate * 0.45);
+                self.lo_cut_l.update(EqMode::LCut, lc, 0.0, 0.707, sample_rate);
+                self.lo_cut_r.update(EqMode::LCut, lc, 0.0, 0.707, sample_rate);
+                self.hi_cut_l.update(EqMode::HCut, hc, 0.0, 0.707, sample_rate);
+                self.hi_cut_r.update(EqMode::HCut, hc, 0.0, 0.707, sample_rate);
 
-                let ratio_l =
-                    2.0_f32.powf((slot.pitch_semitones + slot.pitch_cents / 100.0) / 12.0);
-                let ratio_r =
-                    2.0_f32.powf((slot.pitch_semitones - slot.pitch_cents / 100.0) / 12.0);
-                // Average rate advance drives dual overlap-add grains cleanly
-                let step = (1.0 - (ratio_l + ratio_r) * 0.5) / Self::PITCH_WIN_SAMPLES;
-                self.grain_phase = (self.grain_phase + step).rem_euclid(1.0);
+                let pre_samp = (slot.pitch_delay_ms.clamp(0.0, 500.0) * 0.001 * sample_rate).max(1.0);
+                self.pitch_pre_l.push(in_l);
+                self.pitch_pre_r.push(in_r);
+                let pl = self.pitch_pre_l.read_frac(pre_samp);
+                let pr = self.pitch_pre_r.read_frac(pre_samp);
+                self.pitch_buf_l.push(pl);
+                self.pitch_buf_r.push(pr);
 
-                let p0 = self.grain_phase;
-                let p1 = (self.grain_phase + 0.5).rem_euclid(1.0);
-                let w0 = 0.5 - 0.5 * (2.0 * PI * p0).cos();
-                let w1 = 0.5 - 0.5 * (2.0 * PI * p1).cos();
+                let ratio_l = 2.0_f32.powf((slot.pitch_semitones + slot.pitch_cents / 100.0) / 12.0);
+                let ratio_r = 2.0_f32.powf((slot.pitch_semitones - slot.pitch_cents / 100.0) / 12.0);
+                let step_l = (1.0 - ratio_l) / Self::PITCH_WIN_SAMPLES;
+                let step_r = (1.0 - ratio_r) / Self::PITCH_WIN_SAMPLES;
+                self.grain_phase_l = (self.grain_phase_l + step_l).rem_euclid(1.0);
+                self.grain_phase_r = (self.grain_phase_r + step_r).rem_euclid(1.0);
 
-                let wet_l = self.pitch_buf_l.read_frac(4.0 + p0 * Self::PITCH_WIN_SAMPLES) * w0
-                    + self.pitch_buf_l.read_frac(4.0 + p1 * Self::PITCH_WIN_SAMPLES) * w1;
-                let wet_r = self.pitch_buf_r.read_frac(4.0 + p0 * Self::PITCH_WIN_SAMPLES) * w0
-                    + self.pitch_buf_r.read_frac(4.0 + p1 * Self::PITCH_WIN_SAMPLES) * w1;
+                let p0l = self.grain_phase_l;
+                let p1l = (p0l + 0.5).rem_euclid(1.0);
+                let w0l = 0.5 - 0.5 * (2.0 * PI * p0l).cos();
+                let w1l = 0.5 - 0.5 * (2.0 * PI * p1l).cos();
+                let raw_wl = self.pitch_buf_l.read_frac(4.0 + p0l * Self::PITCH_WIN_SAMPLES) * w0l
+                    + self.pitch_buf_l.read_frac(4.0 + p1l * Self::PITCH_WIN_SAMPLES) * w1l;
+
+                let p0r = self.grain_phase_r;
+                let p1r = (p0r + 0.5).rem_euclid(1.0);
+                let w0r = 0.5 - 0.5 * (2.0 * PI * p0r).cos();
+                let w1r = 0.5 - 0.5 * (2.0 * PI * p1r).cos();
+                let raw_wr = self.pitch_buf_r.read_frac(4.0 + p0r * Self::PITCH_WIN_SAMPLES) * w0r
+                    + self.pitch_buf_r.read_frac(4.0 + p1r * Self::PITCH_WIN_SAMPLES) * w1r;
+
+                let wet_l = self.hi_cut_l.process(self.lo_cut_l.process(raw_wl));
+                let wet_r = self.hi_cut_r.process(self.lo_cut_r.process(raw_wr));
 
                 (
                     in_l * (1.0 - mix) + wet_l * mix,
@@ -746,30 +1036,50 @@ impl ModulationProcessor {
                 )
             }
             FxType::RotarySpeaker => {
-                // Leslie rotary cabinet: 800 Hz crossover between slow bass drum & fast treble horn
+                // Physical inertia ramp between STOP, LO SPEED, and HI SPEED
+                let target_spd = if slot.rotary_stop {
+                    0.0
+                } else if slot.rotary_fast {
+                    slot.rotary_hi_speed.clamp(1.5, 10.0)
+                } else {
+                    slot.rotary_lo_speed.clamp(0.1, 4.0)
+                };
+                let accel_s = 0.35 + (1.0 - (slot.rotary_accel.clamp(0.0, 100.0) / 100.0)) * 3.0;
+                let ramp_c = (-1.0 / (accel_s * sample_rate)).exp();
+                self.rotary_cur_speed = ramp_c * self.rotary_cur_speed + (1.0 - ramp_c) * target_spd;
+
                 let lp_a = (-2.0 * PI * 800.0 / sample_rate).exp();
                 self.rotary_lp_l = (1.0 - lp_a) * in_l + lp_a * self.rotary_lp_l;
                 self.rotary_lp_r = (1.0 - lp_a) * in_r + lp_a * self.rotary_lp_r;
                 let lo_m = (self.rotary_lp_l + self.rotary_lp_r) * 0.5;
                 let hi_m = ((in_l - self.rotary_lp_l) + (in_r - self.rotary_lp_r)) * 0.5;
 
-                // Horn rotates faster than bass drum (factor ~0.72)
-                self.rotary_phase_bass += (2.0 * PI * rate * 0.72) / sample_rate;
+                // Overwrite phase advance with true inertial rotor speed
+                self.phase += (2.0 * PI * self.rotary_cur_speed) / sample_rate;
+                if self.phase > 2.0 * PI {
+                    self.phase -= 2.0 * PI;
+                }
+                self.rotary_phase_bass += (2.0 * PI * self.rotary_cur_speed * 0.72) / sample_rate;
                 if self.rotary_phase_bass > 2.0 * PI {
                     self.rotary_phase_bass -= 2.0 * PI;
                 }
 
-                // Micro Doppler delay modulation for horn
+                let dist = (slot.rotary_distance / 100.0).clamp(0.0, 1.0);
+                let bal = (slot.rotary_balance / 100.0).clamp(-1.0, 1.0);
+                let horn_g = 1.0 + bal.max(0.0) * 0.5 - (-bal).max(0.0) * 0.5;
+                let drum_g = 1.0 + (-bal).max(0.0) * 0.5 - bal.max(0.0) * 0.5;
+                let spread = 1.0 - dist * 0.55;
+
                 self.line_l.push(hi_m);
                 let dop_l = (1.8 + depth * 1.4 * self.phase.sin()) * 0.001 * sample_rate;
                 let dop_r = (1.8 + depth * 1.4 * (self.phase + PI).sin()) * 0.001 * sample_rate;
                 let horn_d_l = self.line_l.read_frac(dop_l);
                 let horn_d_r = self.line_l.read_frac(dop_r);
 
-                let horn_pan_l = 0.65 + 0.35 * depth * self.phase.sin();
-                let horn_pan_r = 0.65 + 0.35 * depth * (self.phase + PI * 0.75).sin();
-                let drum_pan_l = 0.72 + 0.28 * depth * self.rotary_phase_bass.sin();
-                let drum_pan_r = 0.72 + 0.28 * depth * (self.rotary_phase_bass + PI * 0.65).sin();
+                let horn_pan_l = (0.65 + 0.35 * spread * self.phase.sin()) * horn_g;
+                let horn_pan_r = (0.65 + 0.35 * spread * (self.phase + PI * 0.75).sin()) * horn_g;
+                let drum_pan_l = (0.72 + 0.28 * spread * self.rotary_phase_bass.sin()) * drum_g;
+                let drum_pan_r = (0.72 + 0.28 * spread * (self.rotary_phase_bass + PI * 0.65).sin()) * drum_g;
 
                 let drv = 1.0 + slot.dyn_extra.clamp(0.0, 1.0) * 2.5;
                 let wet_l = ((lo_m * drum_pan_l + horn_d_l * horn_pan_l) * drv).tanh() / drv.sqrt();
@@ -780,29 +1090,42 @@ impl ModulationProcessor {
                 )
             }
             FxType::MoodFilter => {
-                // Resonant 2-stage lowpass VCF modulated by LFO + envelope follower
-                let rect = in_l.abs().max(in_r.abs());
-                self.mood_env = self.mood_env * 0.996 + rect * 0.004;
-
-                let base_hz = slot.mod_tone_hz.clamp(80.0, 12000.0);
-                let lfo = 0.5 + 0.5 * self.phase.sin();
-                let mod_oct = depth * (lfo - 0.5) * 3.0 + slot.dyn_extra.clamp(0.0, 1.0) * self.mood_env * 8.0;
-                let fc = (base_hz * 2.0_f32.powf(mod_oct)).clamp(60.0, 16000.0);
+                // Resonant 2-pole or 4-pole ladder VCF with LP/HP/BP/Notch modes + 7 LFO waveforms + envelope mod + drive
+                let base_hz = slot.mod_tone_hz.clamp(60.0, 14_000.0);
+                let lfo = self.eval_wave(self.phase, slot.mod_wave_idx);
+                let env_amt = (slot.mod_env_mod / 100.0) * 8.0 + slot.dyn_extra.clamp(0.0, 1.0) * 2.0;
+                let mod_oct = depth * lfo * 2.5 + env_amt * self.mood_env;
+                let fc = (base_hz * 2.0_f32.powf(mod_oct)).clamp(50.0, 16_000.0);
                 let g = (PI * fc / sample_rate).min(0.62);
-                let res = slot.mod_feedback.clamp(0.0, 0.85) * 1.45;
+                let res = slot.mod_feedback.clamp(0.0, 0.90) * if slot.mod_4pole { 2.2 } else { 1.35 };
+                let drv = 1.0 + slot.dyn_extra.clamp(0.0, 1.0) * 2.2;
 
-                // Stage 1 & 2 cascaded 1-pole ladder with soft-clipped resonance feedback
-                let u_l = in_l - res * self.mood_s2_l.tanh();
+                let u_l = (in_l * drv - res * self.mood_s4_l.tanh()).tanh();
                 self.mood_s1_l += g * (u_l - self.mood_s1_l);
                 self.mood_s2_l += g * (self.mood_s1_l - self.mood_s2_l);
+                self.mood_s3_l += g * (self.mood_s2_l - self.mood_s3_l);
+                self.mood_s4_l += g * (self.mood_s3_l - self.mood_s4_l);
 
-                let u_r = in_r - res * self.mood_s2_r.tanh();
+                let u_r = (in_r * drv - res * self.mood_s4_r.tanh()).tanh();
                 self.mood_s1_r += g * (u_r - self.mood_s1_r);
                 self.mood_s2_r += g * (self.mood_s1_r - self.mood_s2_r);
+                self.mood_s3_r += g * (self.mood_s2_r - self.mood_s3_r);
+                self.mood_s4_r += g * (self.mood_s3_r - self.mood_s4_r);
 
+                let (lp_l, lp_r) = if slot.mod_4pole {
+                    (self.mood_s4_l, self.mood_s4_r)
+                } else {
+                    (self.mood_s2_l, self.mood_s2_r)
+                };
+                let (wet_l, wet_r) = match slot.mod_filter_mode {
+                    1 => (u_l - lp_l, u_r - lp_r), // HP
+                    2 => ((self.mood_s1_l - lp_l) * 1.8, (self.mood_s1_r - lp_r) * 1.8), // BP
+                    3 => (lp_l + (u_l - self.mood_s1_l), lp_r + (u_r - self.mood_s1_r)), // Notch
+                    _ => (lp_l, lp_r), // LP
+                };
                 (
-                    in_l * (1.0 - mix) + self.mood_s2_l * mix,
-                    in_r * (1.0 - mix) + self.mood_s2_r * mix,
+                    in_l * (1.0 - mix) + wet_l * mix,
+                    in_r * (1.0 - mix) + wet_r * mix,
                 )
             }
             _ => (in_l, in_r),
@@ -826,6 +1149,33 @@ impl Default for DualGeq31Processor {
     }
 }
 
+/// Computes effective TruEQ per-band gains with overlapping-band compensation (X32 Manual p. 25).
+pub fn trueq_compensated_gains(raw: &[f32; 31]) -> [f32; 31] {
+    let mut eff = [0.0_f32; 31];
+    for i in 0..31 {
+        let g = raw[i];
+        if g.abs() < 0.05 {
+            continue;
+        }
+        let sign = g.signum();
+        let mut overlap = 0.0_f32;
+        if i >= 1 && raw[i - 1].signum() == sign {
+            overlap += raw[i - 1].abs().min(g.abs()) * 0.28;
+        }
+        if i + 1 < 31 && raw[i + 1].signum() == sign {
+            overlap += raw[i + 1].abs().min(g.abs()) * 0.28;
+        }
+        if i >= 2 && raw[i - 2].signum() == sign {
+            overlap += raw[i - 2].abs().min(g.abs()) * 0.08;
+        }
+        if i + 2 < 31 && raw[i + 2].signum() == sign {
+            overlap += raw[i + 2].abs().min(g.abs()) * 0.08;
+        }
+        eff[i] = sign * (g.abs() - overlap).max(g.abs() * 0.30);
+    }
+    eff
+}
+
 impl DualGeq31Processor {
     pub fn process_stereo(
         &mut self,
@@ -835,11 +1185,27 @@ impl DualGeq31Processor {
         sample_rate: f32,
         proportional_q: bool,
     ) -> (f32, f32) {
+        let raw_r = if slot.geq_stereo_link {
+            &slot.geq_left
+        } else {
+            &slot.geq_right
+        };
+        let gains_l = if proportional_q {
+            trueq_compensated_gains(&slot.geq_left)
+        } else {
+            slot.geq_left
+        };
+        let gains_r = if proportional_q {
+            trueq_compensated_gains(raw_r)
+        } else {
+            *raw_r
+        };
+
         for i in 0..31 {
-            let gl = slot.geq_left[i];
+            let gl = gains_l[i];
             if gl.abs() > 0.05 {
                 let q = if proportional_q {
-                    (1.8 + gl.abs() * 0.35).clamp(1.8, 6.5)
+                    (2.2 + slot.geq_left[i].abs() * 0.28).clamp(2.2, 6.2)
                 } else {
                     4.3
                 };
@@ -848,14 +1214,10 @@ impl DualGeq31Processor {
             } else {
                 self.bands_l[i].reset();
             }
-            let gr = if slot.geq_stereo_link {
-                slot.geq_left[i]
-            } else {
-                slot.geq_right[i]
-            };
+            let gr = gains_r[i];
             if gr.abs() > 0.05 {
                 let q = if proportional_q {
-                    (1.8 + gr.abs() * 0.35).clamp(1.8, 6.5)
+                    (2.2 + raw_r[i].abs() * 0.28).clamp(2.2, 6.2)
                 } else {
                     4.3
                 };
@@ -865,7 +1227,13 @@ impl DualGeq31Processor {
                 self.bands_r[i].reset();
             }
         }
-        (l, r)
+        let mg_l = db_to_linear(slot.geq_master_gain_a_db.clamp(-15.0, 15.0));
+        let mg_r = db_to_linear(if slot.geq_stereo_link {
+            slot.geq_master_gain_a_db
+        } else {
+            slot.geq_master_gain_b_db
+        }.clamp(-15.0, 15.0));
+        (l * mg_l, r * mg_r)
     }
 }
 
@@ -1225,28 +1593,45 @@ impl DynamicsFxProcessor {
         slot: &FxSlot,
         sample_rate: f32,
     ) -> (f32, f32) {
-        let freq = slot.mod_tone_hz.clamp(2200.0, 11000.0);
-        self.deess_bp_l.update(EqMode::PEQ, freq, 10.0, 2.5, sample_rate);
-        self.deess_bp_r.update(EqMode::PEQ, freq, 10.0, 2.5, sample_rate);
+        // Independent Dual A (Left) & B (Right) sibilance suppression
+        let freq_a = if slot.deess_male_a { 4600.0 } else { slot.mod_tone_hz.clamp(4500.0, 10_000.0) };
+        let freq_b = if slot.deess_male_b { 4600.0 } else { slot.mod_tone_hz.clamp(4500.0, 10_000.0) };
 
-        let sc_l = self.deess_bp_l.process(in_l) - in_l;
-        let sc_r = self.deess_bp_r.process(in_r) - in_r;
-        let sib_db = linear_to_db(sc_l.abs().max(sc_r.abs()));
-        let over = sib_db - slot.dyn_threshold_db;
-        let max_cut = slot.dyn_ratio.clamp(1.0, 18.0);
-        let target_gr = if over > 0.0 {
-            (over * 0.85).min(max_cut)
+        let out_l = if slot.fx_active {
+            self.deess_bp_l.update(EqMode::PEQ, freq_a, 10.0, 2.4, sample_rate);
+            let sc_l = self.deess_bp_l.process(in_l) - in_l;
+            let sib_db_l = linear_to_db(sc_l.abs());
+            let thr_a = -42.0 + (100.0 - slot.deess_hi_a.clamp(0.0, 100.0)) * 0.36;
+            let max_cut_a = 2.0 + (slot.deess_lo_a.clamp(0.0, 100.0) / 100.0) * 16.0;
+            let tgt_l = if sib_db_l > thr_a { ((sib_db_l - thr_a) * 0.9).min(max_cut_a) } else { 0.0 };
+            let cl = if tgt_l > self.gr_db_l { 0.85 } else { 0.992 };
+            self.gr_db_l = cl * self.gr_db_l + (1.0 - cl) * tgt_l;
+            self.deess_shelf_l.update(EqMode::HShv, freq_a * 0.8, -self.gr_db_l, 0.707, sample_rate);
+            self.deess_shelf_l.process(in_l)
         } else {
-            0.0
+            self.gr_db_l = 0.0;
+            in_l
         };
-        let coeff = if target_gr > self.gr_db { 0.85 } else { 0.992 };
-        self.gr_db = coeff * self.gr_db + (1.0 - coeff) * target_gr;
-        self.last_gr_db = self.gr_db;
 
-        let cut_db = -self.gr_db;
-        self.deess_shelf_l.update(EqMode::HShv, freq * 0.8, cut_db, 0.707, sample_rate);
-        self.deess_shelf_r.update(EqMode::HShv, freq * 0.8, cut_db, 0.707, sample_rate);
-        (self.deess_shelf_l.process(in_l), self.deess_shelf_r.process(in_r))
+        let out_r = if slot.fx_active_b {
+            self.deess_bp_r.update(EqMode::PEQ, freq_b, 10.0, 2.4, sample_rate);
+            let sc_r = self.deess_bp_r.process(in_r) - in_r;
+            let sib_db_r = linear_to_db(sc_r.abs());
+            let thr_b = -42.0 + (100.0 - slot.deess_hi_b.clamp(0.0, 100.0)) * 0.36;
+            let max_cut_b = 2.0 + (slot.deess_lo_b.clamp(0.0, 100.0) / 100.0) * 16.0;
+            let tgt_r = if sib_db_r > thr_b { ((sib_db_r - thr_b) * 0.9).min(max_cut_b) } else { 0.0 };
+            let cr = if tgt_r > self.gr_db_r { 0.85 } else { 0.992 };
+            self.gr_db_r = cr * self.gr_db_r + (1.0 - cr) * tgt_r;
+            self.deess_shelf_r.update(EqMode::HShv, freq_b * 0.8, -self.gr_db_r, 0.707, sample_rate);
+            self.deess_shelf_r.process(in_r)
+        } else {
+            self.gr_db_r = 0.0;
+            in_r
+        };
+
+        self.gr_db = self.gr_db_l.max(self.gr_db_r);
+        self.last_gr_db = self.gr_db;
+        (out_l, out_r)
     }
 }
 
@@ -1328,15 +1713,30 @@ impl EnhancerFxProcessor {
                 (out_l, out_r)
             }
             FxType::StereoExciter => {
-                let hz = slot.mod_tone_hz.clamp(1200.0, 10000.0);
-                self.hp_l.update(EqMode::LCut, hz, 0.0, 0.707, sample_rate);
-                self.hp_r.update(EqMode::LCut, hz, 0.0, 0.707, sample_rate);
-                let drive = 1.0 + slot.dyn_extra.clamp(0.0, 1.0) * 6.0;
+                // Aphex Aural Exciter (Tune, Peak, Zero Fill, Timbre, Harmonics, Solo Mode, Mix)
+                let tune_hz = slot.exc_tune_hz.clamp(1000.0, 10_000.0);
+                let peak_q = 0.65 + (slot.exc_peak / 100.0) * 3.0;
+                self.hp_l.update(EqMode::LCut, tune_hz, 0.0, peak_q, sample_rate);
+                self.hp_r.update(EqMode::LCut, tune_hz, 0.0, peak_q, sample_rate);
+                let drive = 1.0 + (slot.exc_harmonics.clamp(0.0, 100.0) / 100.0) * 7.0;
+                let zfill = (slot.exc_zero_fill / 100.0) * 0.35;
+                let timbre = (slot.exc_timbre / 50.0).clamp(-1.0, 1.0); // -1 even/warm, +1 odd/bright
                 let hl = self.hp_l.process(in_l);
                 let hr = self.hp_r.process(in_r);
-                let exc_l = ((hl * drive + 0.12 * hl * hl).tanh() - hl) * 0.45;
-                let exc_r = ((hr * drive + 0.12 * hr * hr).tanh() - hr) * 0.45;
-                (in_l + exc_l * mix, in_r + exc_r * mix)
+                let shape_exc = |h: f32| -> f32 {
+                    let even = (h * drive + 0.18).tanh() - 0.18_f32.tanh();
+                    let odd = (h * drive * 1.4).tanh();
+                    let w_odd = 0.5 + 0.4 * timbre;
+                    let exc = even * (1.0 - w_odd) + odd * w_odd;
+                    (exc + h * zfill) * 0.45
+                };
+                let exc_l = shape_exc(hl);
+                let exc_r = shape_exc(hr);
+                if slot.exc_solo {
+                    (exc_l * (0.5 + mix), exc_r * (0.5 + mix))
+                } else {
+                    (in_l + exc_l * mix, in_r + exc_r * mix)
+                }
             }
             FxType::SoundMaxer => {
                 // Dual-channel BBE Sonic Maximizer emulation (Ch A = Left, Ch B = Right):
@@ -1473,13 +1873,28 @@ impl EnhancerFxProcessor {
                 (out_l, out_r)
             }
             FxType::StereoImager => {
+                // Behringer Edison (Out Gain, Balance, Mono Pan, Stereo Pan, Shv Gain/Freq/Q)
                 let mid = (in_l + in_r) * 0.5;
-                let side = (in_l - in_r) * 0.5;
+                let mut side = (in_l - in_r) * 0.5;
+                // Side-channel shelf EQ for spatial clarity
+                let sf = slot.img_shv_freq.clamp(100.0, 10_000.0);
+                let sg = slot.img_shv_gain.clamp(-12.0, 12.0);
+                let sq = slot.img_shv_q.clamp(0.5, 5.0);
+                if sg.abs() > 0.05 {
+                    self.xtec_hi_a_l.update(EqMode::HShv, sf, sg, sq, sample_rate);
+                    side = self.xtec_hi_a_l.process(side);
+                }
                 let width = slot.dyn_extra.clamp(0.0, 1.0) * 2.0; // 0..200%
+                let m_pan = (slot.img_mono_pan / 100.0).clamp(-1.0, 1.0);
+                let s_pan = (slot.img_stereo_pan / 100.0).clamp(-1.0, 1.0);
                 let bal = (slot.dyn_knee_or_bias - 0.5) * 2.0; // -1..+1
-                let g = db_to_linear(slot.dyn_output_db);
-                let out_l = (mid + side * width) * (1.0 - bal.max(0.0) * 0.5) * g;
-                let out_r = (mid - side * width) * (1.0 + bal.min(0.0) * 0.5) * g;
+                let g = db_to_linear(slot.dyn_output_db.clamp(-12.0, 12.0));
+                let out_l = (mid * (1.0 - m_pan.max(0.0)) + side * width * (1.0 - s_pan.max(0.0)))
+                    * (1.0 - bal.max(0.0) * 0.5)
+                    * g;
+                let out_r = (mid * (1.0 + m_pan.min(0.0)) - side * width * (1.0 + s_pan.min(0.0)))
+                    * (1.0 + bal.min(0.0) * 0.5)
+                    * g;
                 (out_l, out_r)
             }
             FxType::XtecEq1 => {
@@ -1667,7 +2082,7 @@ impl FxSlotProcessor {
         self.last_gr_db = 0.0;
         self.last_band_gr_db = [0.0; 5];
 
-        if !slot.fx_active && !matches!(slot.fx_type, FxType::SoundMaxer | FxType::SubOctaver) {
+        if !slot.fx_active && !matches!(slot.fx_type, FxType::SoundMaxer | FxType::SubOctaver | FxType::DeEsser) {
             return (in_l, in_r);
         }
 
@@ -1677,7 +2092,8 @@ impl FxSlotProcessor {
             | FxType::PlateReverb
             | FxType::VintageRoom
             | FxType::Ambience
-            | FxType::GatedReverb => self.reverb.process_stereo(in_l, in_r, slot, sample_rate),
+            | FxType::GatedReverb
+            | FxType::ReverseReverb => self.reverb.process_stereo(in_l, in_r, slot, sample_rate),
 
             FxType::StereoDelay | FxType::ThreeTapDelay | FxType::ModulationDelay => {
                 self.delay.process_stereo(in_l, in_r, slot, sample_rate)
@@ -1685,14 +2101,32 @@ impl FxSlotProcessor {
 
             FxType::DelayChamber => {
                 let (dl, dr) = self.delay.process_stereo(in_l, in_r, slot, sample_rate);
-                let (rl, rr) =
-                    self.reverb
-                        .process_stereo(in_l + dl * 0.55, in_r + dr * 0.55, slot, sample_rate);
-                let chm = slot.fx_mix.clamp(0.0, 1.0);
-                (
-                    dl * (1.0 - chm * 0.65) + rl * (0.35 + chm * 0.65),
-                    dr * (1.0 - chm * 0.65) + rr * (0.35 + chm * 0.65),
-                )
+                let (rl, rr) = self.reverb.process_stereo(in_l, in_r, slot, sample_rate);
+                let bal = ((slot.combo_balance / 100.0) * 0.5 + 0.5).clamp(0.0, 1.0); // 0=Delay, 1=Chamber
+                let wet_l = dl * (1.0 - bal) + rl * bal;
+                let wet_r = dr * (1.0 - bal) + rr * bal;
+                let mix = slot.fx_mix.clamp(0.0, 1.0);
+                (in_l * (1.0 - mix) + wet_l * mix, in_r * (1.0 - mix) + wet_r * mix)
+            }
+
+            FxType::ChorusChamber | FxType::FlangerChamber => {
+                let (ml, mr) = self.modulation.process_stereo(in_l, in_r, slot, sample_rate);
+                let (rl, rr) = self.reverb.process_stereo(in_l, in_r, slot, sample_rate);
+                let bal = ((slot.combo_balance / 100.0) * 0.5 + 0.5).clamp(0.0, 1.0); // 0=Mod, 1=Chamber
+                let wet_l = ml * (1.0 - bal) + rl * bal;
+                let wet_r = mr * (1.0 - bal) + rr * bal;
+                let mix = slot.fx_mix.clamp(0.0, 1.0);
+                (in_l * (1.0 - mix) + wet_l * mix, in_r * (1.0 - mix) + wet_r * mix)
+            }
+
+            FxType::DelayChorus | FxType::DelayFlanger => {
+                let (dl, dr) = self.delay.process_stereo(in_l, in_r, slot, sample_rate);
+                let (ml, mr) = self.modulation.process_stereo(in_l, in_r, slot, sample_rate);
+                let bal = ((slot.combo_balance / 100.0) * 0.5 + 0.5).clamp(0.0, 1.0); // 0=Delay, 1=Mod
+                let wet_l = dl * (1.0 - bal) + ml * bal;
+                let wet_r = dr * (1.0 - bal) + mr * bal;
+                let mix = slot.fx_mix.clamp(0.0, 1.0);
+                (in_l * (1.0 - mix) + wet_l * mix, in_r * (1.0 - mix) + wet_r * mix)
             }
 
             FxType::VintageChorus
@@ -1732,6 +2166,22 @@ impl FxSlotProcessor {
             | FxType::StereoImager => self.enhancer.process_stereo(in_l, in_r, slot, sample_rate),
 
             FxType::Bypass => (in_l, in_r),
+        }
+    }
+
+    /// Processes a single mono insert side (`LeftA` or `RightB`) independently for dual-mono FX slots.
+    /// Keeps the opposite side's state untouched where supported (GEQ, TruEQ, WaveDesigner, SoundMaxer, SubOctaver, DeEsser).
+    pub fn process_mono_side(
+        &mut self,
+        side: InsertSide,
+        x: f32,
+        slot: &FxSlot,
+        sample_rate: f32,
+    ) -> f32 {
+        match side {
+            InsertSide::Stereo => self.process_stereo(x, x, slot, sample_rate).0,
+            InsertSide::LeftA => self.process_stereo(x, 0.0, slot, sample_rate).0,
+            InsertSide::RightB => self.process_stereo(0.0, x, slot, sample_rate).1,
         }
     }
 }

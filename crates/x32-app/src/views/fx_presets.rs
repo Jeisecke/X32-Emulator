@@ -1300,6 +1300,107 @@ pub fn presets_for_fx(fx_type: FxType) -> &'static [FxPreset] {
                 },
             },
         ],
+        FxType::ReverseReverb => &[
+            FxPreset {
+                name: "Standard (480L)",
+                hint: "Klassischer Reverse-Hall (450 ms, 180 ms Rise)",
+                apply: |s| {
+                    s.rev_pre_delay_ms = 10.0;
+                    s.rev_decay_s = 0.45;
+                    s.rev_rise_ms = 180.0;
+                    s.rev_diff = 70.0;
+                    s.rev_spread = 30.0;
+                    s.rev_low_cut_hz = 140.0;
+                    s.rev_hi_shelf_hz = 6000.0;
+                    s.rev_hi_shelf_db = 0.0;
+                    s.rev_level_db = 0.0;
+                },
+            },
+            FxPreset {
+                name: "Vocal Swell",
+                hint: "Langer Rückwärts-Anlauf vor wichtigen Gesangszeilen",
+                apply: |s| {
+                    s.rev_pre_delay_ms = 20.0;
+                    s.rev_decay_s = 0.85;
+                    s.rev_rise_ms = 320.0;
+                    s.rev_diff = 80.0;
+                    s.rev_spread = 45.0;
+                    s.rev_low_cut_hz = 200.0;
+                    s.rev_hi_shelf_db = 2.0;
+                },
+            },
+        ],
+        FxType::ChorusChamber => &[
+            FxPreset {
+                name: "Standard (PCM 70)",
+                hint: "Warmer Chorus + ausgewogene Chamber",
+                apply: |s| {
+                    s.combo_balance = 10.0;
+                    s.fx_mix = 0.75;
+                    s.cho_rate_hz = 0.65;
+                    s.cho_depth = 0.55;
+                    s.mod_delay_l = 8.0;
+                    s.mod_phase_deg = 90.0;
+                    s.rev_pre_delay_ms = 20.0;
+                    s.rev_decay_s = 1.8;
+                    s.rev_size = 0.75;
+                    s.rev_damp_hz = 6500.0;
+                },
+            },
+        ],
+        FxType::FlangerChamber => &[
+            FxPreset {
+                name: "Standard (PCM 70)",
+                hint: "Stereo-Flanger + dichte Hallkammer",
+                apply: |s| {
+                    s.combo_balance = 15.0;
+                    s.fx_mix = 0.75;
+                    s.cho_rate_hz = 0.45;
+                    s.cho_depth = 0.60;
+                    s.mod_delay_l = 4.0;
+                    s.mod_feedback = 0.35;
+                    s.rev_pre_delay_ms = 22.0;
+                    s.rev_decay_s = 2.0;
+                    s.rev_size = 0.80;
+                    s.rev_damp_hz = 6000.0;
+                },
+            },
+        ],
+        FxType::DelayChorus => &[
+            FxPreset {
+                name: "Standard (D-Two)",
+                hint: "Rhythmisches Echo + breiter Stereo-Chorus",
+                apply: |s| {
+                    s.combo_balance = -10.0;
+                    s.fx_mix = 0.70;
+                    s.dly_time_l_ms = 380.0;
+                    s.dly_pattern_idx = 1;
+                    s.dly_feedback = 0.35;
+                    s.dly_cross_fb = 0.18;
+                    s.cho_rate_hz = 0.70;
+                    s.cho_depth = 0.55;
+                    s.mod_delay_l = 9.0;
+                    s.mod_phase_deg = 90.0;
+                },
+            },
+        ],
+        FxType::DelayFlanger => &[
+            FxPreset {
+                name: "Standard (D-Two)",
+                hint: "Pattern-Delay + feiner Jet-Flanger",
+                apply: |s| {
+                    s.combo_balance = -10.0;
+                    s.fx_mix = 0.70;
+                    s.dly_time_l_ms = 360.0;
+                    s.dly_pattern_idx = 2;
+                    s.dly_feedback = 0.38;
+                    s.dly_cross_fb = 0.20;
+                    s.cho_rate_hz = 0.45;
+                    s.cho_depth = 0.55;
+                    s.mod_feedback = 0.35;
+                },
+            },
+        ],
         FxType::Bypass => &[FxPreset {
             name: "Bypass",
             hint: "Unbearbeiteter Durchgang",

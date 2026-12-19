@@ -127,6 +127,95 @@ impl ScribbleColor {
     }
 }
 
+/// Scribble strip hardware icon glyph (X32 Manual p. 51).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ScribbleIcon {
+    #[default]
+    None,
+    Mic,
+    Kick,
+    Snare,
+    HiHat,
+    Tom,
+    Overhead,
+    Bass,
+    Guitar,
+    Keys,
+    Vocal,
+    Wedge,
+    Fx,
+    Bus,
+    Matrix,
+    Main,
+    Dca,
+}
+
+impl ScribbleIcon {
+    pub const ALL: [Self; 17] = [
+        Self::None,
+        Self::Mic,
+        Self::Kick,
+        Self::Snare,
+        Self::HiHat,
+        Self::Tom,
+        Self::Overhead,
+        Self::Bass,
+        Self::Guitar,
+        Self::Keys,
+        Self::Vocal,
+        Self::Wedge,
+        Self::Fx,
+        Self::Bus,
+        Self::Matrix,
+        Self::Main,
+        Self::Dca,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "Auto / None",
+            Self::Mic => "Mic",
+            Self::Kick => "Kick",
+            Self::Snare => "Snare",
+            Self::HiHat => "Hi-Hat",
+            Self::Tom => "Tom",
+            Self::Overhead => "Overhead",
+            Self::Bass => "Bass",
+            Self::Guitar => "Guitar",
+            Self::Keys => "Keys",
+            Self::Vocal => "Vocal",
+            Self::Wedge => "Wedge",
+            Self::Fx => "FX",
+            Self::Bus => "Bus",
+            Self::Matrix => "Matrix",
+            Self::Main => "Main LR",
+            Self::Dca => "DCA",
+        }
+    }
+
+    pub fn badge(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Mic => Some("MIC"),
+            Self::Kick => Some("BD"),
+            Self::Snare => Some("SN"),
+            Self::HiHat => Some("HH"),
+            Self::Tom => Some("TOM"),
+            Self::Overhead => Some("OH"),
+            Self::Bass => Some("BS"),
+            Self::Guitar => Some("GT"),
+            Self::Keys => Some("KY"),
+            Self::Vocal => Some("VOX"),
+            Self::Wedge => Some("MON"),
+            Self::Fx => Some("FX"),
+            Self::Bus => Some("BUS"),
+            Self::Matrix => Some("MTX"),
+            Self::Main => Some("LR"),
+            Self::Dca => Some("DCA"),
+        }
+    }
+}
+
 /// Per-channel/bus LCD scribble strip configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScribbleStrip {
@@ -134,6 +223,8 @@ pub struct ScribbleStrip {
     pub color: ScribbleColor,
     pub inverted: bool,
     pub icon_tag: String,
+    #[serde(default)]
+    pub icon: ScribbleIcon,
 }
 
 impl ScribbleStrip {
@@ -143,6 +234,7 @@ impl ScribbleStrip {
             color,
             inverted: false,
             icon_tag: String::new(),
+            icon: ScribbleIcon::None,
         }
     }
 }
@@ -659,6 +751,27 @@ impl ParametricEq<6> {
     }
 }
 
+/// Side selection for dual-mono / stereo FX inserts (X32 Manual p. 10 & p. 27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum InsertSide {
+    #[default]
+    Stereo,
+    LeftA,
+    RightB,
+}
+
+impl InsertSide {
+    pub const ALL: [Self; 3] = [Self::Stereo, Self::LeftA, Self::RightB];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Stereo => "ST",
+            Self::LeftA => "L (A)",
+            Self::RightB => "R (B)",
+        }
+    }
+}
+
 /// Insert configuration pointing into FX slots 1..8 (indices 0..7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InsertConfig {
@@ -667,6 +780,9 @@ pub struct InsertConfig {
     pub fx_slot: usize,
     /// `false` = Pre-EQ, `true` = Post-EQ
     pub post_eq: bool,
+    /// Stereo or independent dual-mono side (`LeftA` / `RightB`)
+    #[serde(default)]
+    pub side: InsertSide,
 }
 
 impl Default for InsertConfig {
@@ -675,6 +791,7 @@ impl Default for InsertConfig {
             on: false,
             fx_slot: 4, // FX5 (Dual GEQ) by default
             post_eq: true,
+            side: InsertSide::Stereo,
         }
     }
 }
@@ -753,11 +870,62 @@ impl BusSend {
     }
 }
 
+/// Per-channel source override (X32 Manual p. 10 & p. 43).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ChannelSource {
+    #[default]
+    BlockDefault,
+    Off,
+    LocalIn(usize),
+    CardIn(usize),
+    AuxIn(usize),
+    MixBus(usize),
+    FxReturn(usize, bool),
+}
+
+impl ChannelSource {
+    pub fn label(self) -> String {
+        match self {
+            Self::BlockDefault => "Block Default".to_string(),
+            Self::Off => "Off".to_string(),
+            Self::LocalIn(i) => format!("Local {:02}", i + 1),
+            Self::CardIn(i) => format!("Card {:02}", i + 1),
+            Self::AuxIn(i) => format!("Aux {}", i + 1),
+            Self::MixBus(b) => format!("Bus {:02}", b + 1),
+            Self::FxReturn(fx, false) => format!("FX {} L", fx + 1),
+            Self::FxReturn(fx, true) => format!("FX {} R", fx + 1),
+        }
+    }
+
+    pub fn common_options() -> Vec<Self> {
+        let mut v = vec![Self::BlockDefault, Self::Off];
+        for i in 0..16 {
+            v.push(Self::LocalIn(i));
+        }
+        for i in 0..32 {
+            v.push(Self::CardIn(i));
+        }
+        for i in 0..6 {
+            v.push(Self::AuxIn(i));
+        }
+        for b in 0..16 {
+            v.push(Self::MixBus(b));
+        }
+        for fx in 0..4 {
+            v.push(Self::FxReturn(fx, false));
+            v.push(Self::FxReturn(fx, true));
+        }
+        v
+    }
+}
+
 /// One of the 32 Input Channels of the X32 Compact.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InputChannel {
     pub index: usize,
     pub scribble: ScribbleStrip,
+    #[serde(default)]
+    pub source_override: ChannelSource,
     pub preamp: PreampConfig,
     pub gate: GateConfig,
     pub dynamics: DynamicsConfig,
@@ -789,6 +957,7 @@ impl InputChannel {
         Self {
             index,
             scribble: ScribbleStrip::new(format!("Ch {:02}", index + 1), ScribbleColor::Green),
+            source_override: ChannelSource::BlockDefault,
             preamp: PreampConfig::default(),
             gate: GateConfig::default(),
             dynamics: DynamicsConfig::default(),
@@ -814,6 +983,8 @@ impl InputChannel {
 pub struct AuxChannel {
     pub index: usize,
     pub scribble: ScribbleStrip,
+    #[serde(default)]
+    pub source_override: ChannelSource,
     pub trim_db: f32,
     pub eq: ParametricEq<4>,
     pub sends: [BusSend; 16],
@@ -839,6 +1010,7 @@ impl AuxChannel {
         Self {
             index,
             scribble: ScribbleStrip::new(name, ScribbleColor::Cyan),
+            source_override: ChannelSource::BlockDefault,
             trim_db: 0.0,
             eq: ParametricEq::<4>::default_4band(),
             sends: std::array::from_fn(BusSend::default_for_bus),

@@ -2,12 +2,14 @@ pub mod backend;
 #[cfg(target_os = "macos")]
 pub mod coreaudio;
 pub mod decoder;
+pub mod recorder;
 pub mod transport;
 
 pub use backend::{start_best_audio_backend, AudioBackend, NullAudioBackend, PulseSimpleBackend};
 #[cfg(target_os = "macos")]
 pub use coreaudio::CoreAudioBackend;
 pub use decoder::{load_audio_file, load_multitrack_folder, resample_linear, AudioStem, DecodeError};
+pub use recorder::UsbRecorder;
 pub use transport::{MultitrackTransport, TransportAudioProvider};
 
 #[cfg(test)]
@@ -114,5 +116,85 @@ mod tests {
 
         backend.stop();
         assert!(!backend.is_live());
+    }
+
+    #[test]
+    fn transport_reorder_and_ab_loop_wrap() {
+        let transport = MultitrackTransport::new();
+        let make_stem = |name: &str, val: f32, len: usize| AudioStem {
+            name: name.to_string(),
+            path: None,
+            samples: vec![val; len],
+            original_sample_rate: 48_000,
+            original_channels: 1,
+        };
+        transport.set_stem(0, make_stem("Kick", 0.2, 48_000));
+        transport.set_stem(1, make_stem("Snare", 0.4, 48_000));
+        transport.set_stem(2, make_stem("Bass", 0.6, 48_000));
+
+        // swap_stems
+        transport.swap_stems(0, 2);
+        let names = transport.stem_names();
+        assert_eq!(names[0].as_ref().unwrap().0, "Bass");
+        assert_eq!(names[2].as_ref().unwrap().0, "Kick");
+
+        // move_stem (move Bass from 0 -> 2, shifting Snare->0, Kick->1)
+        transport.move_stem(0, 2);
+        let names = transport.stem_names();
+        assert_eq!(names[0].as_ref().unwrap().0, "Snare");
+        assert_eq!(names[1].as_ref().unwrap().0, "Kick");
+        assert_eq!(names[2].as_ref().unwrap().0, "Bass");
+
+        // A-B loop control (0.2s .. 0.3s) wraps back to 0.2s
+        transport.set_loop(true);
+        transport.set_loop_range_seconds(0.2, 0.3);
+        let (a, b) = transport.loop_range_seconds();
+        assert!((a - 0.2).abs() < 0.002 && (b - 0.3).abs() < 0.002);
+        transport.seek_seconds(0.299);
+        transport.set_playing(true);
+
+        let mut prov = transport.provider();
+        let mut buf = [[0.0_f32; x32_dsp::BLOCK_SIZE]; 32];
+        for _ in 0..4 {
+            prov.fill_stage_block(&mut buf);
+        }
+        let pos_after = transport.position_seconds();
+        assert!(
+            pos_after >= 0.2 && pos_after < 0.25,
+            "Playhead must wrap inside A-B loop (got {pos_after})"
+        );
+    }
+
+    #[test]
+    fn usb_wav_recorder_writes_valid_48khz_stereo_wav() {
+        let rec = UsbRecorder::new();
+        let mut hook = rec.audio_hook();
+        rec.start_recording();
+
+        let mut l = [0.0_f32; x32_dsp::BLOCK_SIZE];
+        let mut r = [0.0_f32; x32_dsp::BLOCK_SIZE];
+        let mut phase = 0.0_f32;
+        for _ in 0..40 {
+            for i in 0..x32_dsp::BLOCK_SIZE {
+                phase += 2.0 * PI * 440.0 / x32_dsp::SAMPLE_RATE;
+                l[i] = phase.sin() * 0.4;
+                r[i] = phase.cos() * 0.25;
+            }
+            hook.on_record_block(&l, &r);
+        }
+        rec.stop_recording();
+
+        let tmp = std::env::temp_dir().join("x32_emu_test_usb_rec.wav");
+        let saved = rec.save_wav(&tmp).expect("save_wav must succeed");
+        assert_eq!(saved, 40 * x32_dsp::BLOCK_SIZE);
+
+        let stems = load_audio_file(&tmp, true).expect("recorded WAV must decode");
+        let _ = std::fs::remove_file(&tmp);
+
+        assert_eq!(stems.len(), 2, "Must be stereo");
+        assert_eq!(stems[0].original_sample_rate, 48_000);
+        assert_eq!(stems[0].samples.len(), saved);
+        let rms_l = (stems[0].samples.iter().map(|x| x * x).sum::<f32>() / saved as f32).sqrt();
+        assert!(rms_l > 0.2, "Left channel RMS too low: {rms_l}");
     }
 }

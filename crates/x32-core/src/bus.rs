@@ -121,6 +121,8 @@ pub struct MainBus {
     pub mc_scribble: ScribbleStrip,
     pub mc_eq: ParametricEq<6>,
     pub mc_dynamics: DynamicsConfig,
+    #[serde(default)]
+    pub mc_insert: InsertConfig,
     pub mc_fader: f32,
     pub mc_mute: bool,
     pub mc_solo: bool,
@@ -143,6 +145,7 @@ impl Default for MainBus {
             mc_scribble: ScribbleStrip::new("Main M/C", ScribbleColor::White),
             mc_eq: ParametricEq::<6>::default_6band(),
             mc_dynamics: DynamicsConfig::default(),
+            mc_insert: InsertConfig::default(),
             mc_fader: 0.0,
             mc_mute: false,
             mc_solo: false,

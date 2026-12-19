@@ -13,7 +13,7 @@ pub use led_button::{led_button, LedColor};
 pub use meter::{
     channel_status_leds, gr_meter_vertical, level_meter_vertical, tft_main_meter_bridge,
 };
-pub use scribble::scribble_strip_ex;
+pub use scribble::{scribble_strip_ex, scribble_strip_ex_link};
 
 /// Converts `raw_scroll_delta.y` into a proportional step multiplier that works smoothly
 /// with both discrete mouse wheels (~40 px/notch) and continuous macOS trackpads.

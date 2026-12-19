@@ -54,6 +54,21 @@ pub fn scribble_strip_ex(
     selected: bool,
     width: f32,
 ) -> Response {
+    scribble_strip_ex_link(ui, strip, sub_label, dca_mask, mute_group_mask, selected, false, width)
+}
+
+/// Authentic X32 RGB-backlit LCD Scribble Strip with icon badge, DCA/Mute-Group badges, and Stereo-Link badge.
+#[allow(clippy::too_many_arguments)]
+pub fn scribble_strip_ex_link(
+    ui: &mut Ui,
+    strip: &ScribbleStrip,
+    sub_label: &str,
+    dca_mask: u8,
+    mute_group_mask: u8,
+    selected: bool,
+    stereo_link: bool,
+    width: f32,
+) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 38.0_f32), Sense::click());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
@@ -106,20 +121,38 @@ pub fn scribble_strip_ex(
         };
         painter.rect_stroke(rect, 3.0_f32, stroke, StrokeKind::Inside);
 
-        // Optional compact glyph badge on wider strips
+        // Optional compact glyph badge on wider strips (prefers explicit ScribbleIcon badge)
         if width >= 54.0_f32 {
-            let glyph = infer_channel_glyph(&strip.name, sub_label);
+            let glyph = strip
+                .icon
+                .badge()
+                .unwrap_or_else(|| infer_channel_glyph(&strip.name, sub_label));
             let glyph_rect = Rect::from_min_size(
                 Pos2::new(rect.left() + 3.0_f32, rect.top() + 3.0_f32),
-                Vec2::new(17.0_f32, 11.0_f32),
+                Vec2::new(19.0_f32, 11.0_f32),
             );
             painter.rect_filled(glyph_rect, 2.0_f32, badge_bg);
             painter.text(
                 glyph_rect.center(),
                 Align2::CENTER_CENTER,
                 glyph,
-                FontId::monospace(7.5_f32),
+                FontId::monospace(7.0_f32),
                 fg,
+            );
+        }
+
+        if stereo_link && width >= 44.0_f32 {
+            let lk_rect = Rect::from_min_size(
+                Pos2::new(rect.right() - 18.0_f32, rect.top() + 2.5_f32),
+                Vec2::new(15.5_f32, 9.5_f32),
+            );
+            painter.rect_filled(lk_rect, 2.0_f32, Color32::from_rgb(20, 145, 195));
+            painter.text(
+                lk_rect.center(),
+                Align2::CENTER_CENTER,
+                "LK",
+                FontId::monospace(6.8_f32),
+                Color32::WHITE,
             );
         }
 
