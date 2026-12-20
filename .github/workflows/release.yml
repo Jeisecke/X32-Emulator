@@ -164,7 +164,7 @@ jobs:
 
       - name: .rpm-Paket bauen
         run: |
-          cargo generate-rpm -p x32-app
+          cargo generate-rpm -p crates/x32-app
           cp target/generate-rpm/*.rpm dist/
 
       - name: Linux-Tarball bauen
