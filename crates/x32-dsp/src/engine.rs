@@ -181,9 +181,10 @@ pub struct DspEngine {
     // Pre-resolved patchbay & routing cache (rebuilt only on routing/patchbay changes)
     routing_dirty: bool,
     usb_connected: bool,
-    s16_port: Option<usize>,
+    aes50_a_in_src: [Option<PatchInputSource>; 32],
+    aes50_b_in_src: [Option<PatchInputSource>; 32],
+    stagebox_out_routing: [Option<(usize, usize)>; 4],
     local_in_src: [Option<PatchInputSource>; 16],
-    s16_in_src: [Option<PatchInputSource>; 16],
     local_in_stem: [Option<usize>; 16],
     aux_in_stem: [Option<usize>; 6],
     ch_input_src: [Option<PatchInputSource>; 32],
@@ -220,7 +221,7 @@ pub struct DspEngine {
     aux_out_buf: [[f32; BLOCK_SIZE]; 6],
     p16_buf: Box<[[f32; BLOCK_SIZE]; 16]>,
     xlr_out_buf: Box<[[f32; BLOCK_SIZE]; 8]>,
-    s16_out_buf: Box<[[f32; BLOCK_SIZE]; 8]>,
+    s16_out_buf: Box<[[[f32; BLOCK_SIZE]; 8]; 4]>,
     live_in_buf: [[f32; BLOCK_SIZE]; 2],
     aux_post_buf: Box<[[f32; BLOCK_SIZE]; 8]>,
     key_solo_buf: [f32; BLOCK_SIZE],
@@ -278,9 +279,10 @@ impl DspEngine {
             live_input: None,
             routing_dirty: true,
             usb_connected: false,
-            s16_port: None,
+            aes50_a_in_src: [None; 32],
+            aes50_b_in_src: [None; 32],
+            stagebox_out_routing: [None; 4],
             local_in_src: [None; 16],
-            s16_in_src: [None; 16],
             local_in_stem: [None; 16],
             aux_in_stem: [None; 6],
             ch_input_src: [None; 32],
@@ -313,7 +315,7 @@ impl DspEngine {
             aux_out_buf: [[0.0; BLOCK_SIZE]; 6],
             p16_buf: box_zero_buf::<16>(),
             xlr_out_buf: box_zero_buf::<8>(),
-            s16_out_buf: box_zero_buf::<8>(),
+            s16_out_buf: Box::new([[[0.0; BLOCK_SIZE]; 8]; 4]),
             live_in_buf: [[0.0; BLOCK_SIZE]; 2],
             aux_post_buf: box_zero_buf::<8>(),
             key_solo_buf: [0.0; BLOCK_SIZE],
@@ -383,10 +385,45 @@ impl DspEngine {
 
     fn rebuild_routing_cache(&mut self) {
         self.usb_connected = self.patchbay.is_usb_connected();
-        self.s16_port = self.patchbay.s16_connected_port();
+        self.aes50_a_in_src = [None; 32];
+        self.aes50_b_in_src = [None; 32];
+        self.stagebox_out_routing = [None; 4];
+
+        for unit in &self.patchbay.stageboxes {
+            if unit.id >= 4 {
+                continue;
+            }
+            if let Some(port) = self.patchbay.stagebox_connected_port(unit.id) {
+                let slot = unit.aes50_slot.min(1);
+                self.stagebox_out_routing[unit.id] = Some((port, slot));
+                let base = slot * 16;
+                let target = if port == 0 {
+                    &mut self.aes50_a_in_src
+                } else {
+                    &mut self.aes50_b_in_src
+                };
+                for ch in 0..16 {
+                    target[base + ch] = self.patchbay.input_source_for_stagebox_in(unit.id, ch);
+                }
+            }
+        }
+        // Fallback for legacy shows that have S16 #0 cables without a stageboxes entry
+        if self.patchbay.stageboxes.is_empty() {
+            if let Some(port) = self.patchbay.stagebox_connected_port(0) {
+                self.stagebox_out_routing[0] = Some((port, 0));
+                let target = if port == 0 {
+                    &mut self.aes50_a_in_src
+                } else {
+                    &mut self.aes50_b_in_src
+                };
+                for ch in 0..16 {
+                    target[ch] = self.patchbay.input_source_for_stagebox_in(0, ch);
+                }
+            }
+        }
+
         for i in 0..16 {
             self.local_in_src[i] = self.patchbay.input_source_for_local_in(i);
-            self.s16_in_src[i] = self.patchbay.input_source_for_s16_in(i);
             self.local_in_stem[i] = match self.local_in_src[i] {
                 Some(PatchInputSource::StageStem(st)) => Some(st),
                 _ => None,
@@ -432,19 +469,14 @@ impl DspEngine {
                 InputBlockSource::Card9_16 => card_resolved(8 + offset),
                 InputBlockSource::Card17_24 => card_resolved(16 + offset),
                 InputBlockSource::Card25_32 => card_resolved(24 + offset),
-                InputBlockSource::Aes50A1_8 if self.s16_port == Some(0) => {
-                    check_src(self.s16_in_src[offset])
-                }
-                InputBlockSource::Aes50A9_16 if self.s16_port == Some(0) => {
-                    check_src(self.s16_in_src[8 + offset])
-                }
-                InputBlockSource::Aes50B1_8 if self.s16_port == Some(1) => {
-                    check_src(self.s16_in_src[offset])
-                }
-                InputBlockSource::Aes50B9_16 if self.s16_port == Some(1) => {
-                    check_src(self.s16_in_src[8 + offset])
-                }
-                _ => None,
+                InputBlockSource::Aes50A1_8 => check_src(self.aes50_a_in_src[offset]),
+                InputBlockSource::Aes50A9_16 => check_src(self.aes50_a_in_src[8 + offset]),
+                InputBlockSource::Aes50A17_24 => check_src(self.aes50_a_in_src[16 + offset]),
+                InputBlockSource::Aes50A25_32 => check_src(self.aes50_a_in_src[24 + offset]),
+                InputBlockSource::Aes50B1_8 => check_src(self.aes50_b_in_src[offset]),
+                InputBlockSource::Aes50B9_16 => check_src(self.aes50_b_in_src[8 + offset]),
+                InputBlockSource::Aes50B17_24 => check_src(self.aes50_b_in_src[16 + offset]),
+                InputBlockSource::Aes50B25_32 => check_src(self.aes50_b_in_src[24 + offset]),
             };
         }
 
@@ -1876,16 +1908,20 @@ impl DspEngine {
                 }
             }
         }
-        // Optional virtual S16 Stagebox XLR Out 1..8 (sourced from AES50-A/B block 0)
-        if let Some(port) = self.s16_port {
-            let out_blk = if port == 0 {
-                self.console.routing.aes50a_out_blocks[0]
-            } else {
-                self.console.routing.aes50b_out_blocks[0]
-            };
-            for offset in 0..8 {
-                for s in 0..BLOCK_SIZE {
-                    self.s16_out_buf[offset][s] = self.resolve_out_block_sample(out_blk, offset, s);
+        // Optional virtual S16 Stageboxes XLR Out 1..8 (up to 4 units across AES50-A/B slots 0 & 1)
+        for box_idx in 0..4 {
+            if let Some((port, slot)) = self.stagebox_out_routing[box_idx] {
+                let blk_idx = (slot * 2).min(5);
+                let out_blk = if port == 0 {
+                    self.console.routing.aes50a_out_blocks[blk_idx]
+                } else {
+                    self.console.routing.aes50b_out_blocks[blk_idx]
+                };
+                for offset in 0..8 {
+                    for s in 0..BLOCK_SIZE {
+                        self.s16_out_buf[box_idx][offset][s] =
+                            self.resolve_out_block_sample(out_blk, offset, s);
+                    }
                 }
             }
         }
@@ -1911,7 +1947,14 @@ impl DspEngine {
             let read_jack = |jack_opt: Option<JackId>| -> f32 {
                 match jack_opt {
                     Some(JackId::X32XlrOut(idx)) if idx < 8 => self.xlr_out_buf[idx][s],
-                    Some(JackId::S16Out(idx)) if idx < 8 => self.s16_out_buf[idx][s],
+                    Some(j) if j.as_stagebox_out().is_some() => {
+                        let (box_idx, idx) = j.as_stagebox_out().unwrap();
+                        if box_idx < 4 && idx < 8 {
+                            self.s16_out_buf[box_idx][idx][s]
+                        } else {
+                            0.0
+                        }
+                    }
                     Some(JackId::X32MonitorOut(0)) => self.solo_l_buf[s],
                     Some(JackId::X32MonitorOut(1)) => self.solo_r_buf[s],
                     _ => 0.0,

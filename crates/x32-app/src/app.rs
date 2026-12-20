@@ -538,34 +538,16 @@ impl eframe::App for X32EmulatorApp {
                     "LERNMODUS",
                     self.tutor_open,
                     LedColor::Blue,
-                    Vec2::new(92.0, 26.0),
+                    Vec2::new(86.0_f32, 24.0_f32),
                     false,
                 )
                 .clicked()
                 {
                     self.tutor_open = !self.tutor_open;
                 }
-
-                if ui.button("Show speichern").clicked() {
-                    self.save_show_dialog();
-                }
-                if ui.button("Show laden").clicked() {
-                    self.load_show_dialog();
-                }
-                ui.small_button("? Shortcuts").on_hover_text(
-                    "Tastatur & Haptik:\n\
-                     • Space: Play / Pause\n\
-                     • 1-8: Kanal 1-8 der linken Bank selektieren (SEL)\n\
-                     • F1-F8: TFT-Hauptmenü (HOME..SCENES)\n\
-                     • Pfeil links/rechts: TFT-Unterreiter blättern\n\
-                     • S: Sends on Fader | M: Mute | U: Utility | Esc: Clear Solo\n\
-                     • ASSIGN 1-8: Linksklick = Aktion / Tap Tempo | Rechtsklick = Funktion wechseln\n\
-                     • Shift + Klick auf linke Layer-Taste: Page auf rechte Fader-Bank legen\n\
-                     • Shift + Ziehen: Feinregelung | Doppelklick: 0 dB / Reset",
-                );
             });
 
-            // Status / Audio backend info bar
+            // Status / Audio backend info bar + right-aligned show/shortcut actions
             ui.horizontal(|ui| {
                 let backend_col = if self.audio_backend.is_live() {
                     Color32::from_rgb(80, 220, 125)
@@ -574,12 +556,12 @@ impl eframe::App for X32EmulatorApp {
                 };
                 ui.label(
                     RichText::new(format!("Audio: {}", self.audio_backend.backend_name()))
-                        .size(10.5)
+                        .size(10.0_f32)
                         .color(backend_col),
                 );
                 ui.label(
                     RichText::new(format!(
-                        "| Geladene Stems: {} | Testsignal: {}",
+                        "| Stems: {} | Test: {}",
                         self.transport.loaded_count(),
                         if self.transport.is_test_signal() {
                             "AN"
@@ -587,25 +569,46 @@ impl eframe::App for X32EmulatorApp {
                             "AUS"
                         }
                     ))
-                    .size(10.5)
+                    .size(10.0_f32)
                     .color(Color32::GRAY),
                 );
                 if let Some(ref warn) = self.audio_warning {
                     ui.label(
                         RichText::new(format!("| Hinweis: {warn}"))
-                            .size(10.5)
+                            .size(10.0_f32)
                             .color(Color32::from_rgb(245, 195, 65)),
                     );
                 }
                 if let Some(ref toast) = self.status_toast {
                     ui.label(
                         RichText::new(format!("| {toast}"))
-                            .size(10.5)
+                            .size(10.0_f32)
                             .color(Color32::LIGHT_BLUE),
                     );
                 }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0_f32;
+                    ui.small_button("? Shortcuts").on_hover_text(
+                        "Tastatur & Haptik:\n\
+                         • Space: Play / Pause\n\
+                         • 1-8: Kanal 1-8 der linken Bank selektieren (SEL)\n\
+                         • F1-F8: TFT-Hauptmenü (HOME..SCENES)\n\
+                         • Pfeil links/rechts: TFT-Unterreiter blättern\n\
+                         • S: Sends on Fader | M: Mute | U: Utility | Esc: Clear Solo\n\
+                         • ASSIGN 1-8: Linksklick = Aktion / Tap Tempo | Rechtsklick = Funktion wechseln\n\
+                         • Shift + Klick auf linke Layer-Taste: Page auf rechte Fader-Bank legen\n\
+                         • Shift + Ziehen: Feinregelung | Doppelklick: 0 dB / Reset",
+                    );
+                    if ui.small_button("Show laden").clicked() {
+                        self.load_show_dialog();
+                    }
+                    if ui.small_button("Show speichern").clicked() {
+                        self.save_show_dialog();
+                    }
+                });
             });
-            ui.add_space(2.0);
+            ui.add_space(1.0_f32);
         });
 
         // Optional Right Dock: Learning Mode

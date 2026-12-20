@@ -364,8 +364,9 @@ pub fn x32_compact_bar(
     logarithmic: bool,
     width: f32,
 ) -> Response {
+    let bar_h = if width < 78.0_f32 { 16.0_f32 } else { 18.0_f32 };
     let (rect, mut response) =
-        ui.allocate_exact_size(Vec2::new(width.max(44.0), 18.0), Sense::click_and_drag());
+        ui.allocate_exact_size(Vec2::new(width.max(36.0_f32), bar_h), Sense::click_and_drag());
 
     let mut t = val_to_norm(*value, min, max, logarithmic);
     if response.double_clicked() {
@@ -410,11 +411,19 @@ pub fn x32_compact_bar(
         } else {
             format!("{label}: {val_text}")
         };
-        p.text(
+        let text_p = ui
+            .painter()
+            .with_clip_rect(rect.shrink2(Vec2::new(2.0_f32, 0.0_f32)));
+        let font_sz = if rect.width() < 74.0_f32 {
+            8.0_f32
+        } else {
+            9.5_f32
+        };
+        text_p.text(
             rect.center(),
             Align2::CENTER_CENTER,
             text,
-            FontId::monospace(9.5),
+            FontId::monospace(font_sz),
             Color32::from_rgb(232, 238, 246),
         );
     }
@@ -482,7 +491,7 @@ fn rotary_knob_ex(
     bipolar: bool,
     show_led_collar: bool,
 ) -> Response {
-    let total_size = Vec2::new(size.max(30.0_f32), size + 20.0_f32);
+    let total_size = Vec2::new(size.max(30.0_f32), size + 24.0_f32);
     let (rect, mut response) = ui.allocate_exact_size(total_size, Sense::click_and_drag());
 
     let span = (max - min).max(1e-5_f32);
@@ -593,7 +602,7 @@ fn discrete_knob_ex(
     size: f32,
     show_led_collar: bool,
 ) -> Response {
-    let total_size = Vec2::new(size.max(34.0), size + 20.0);
+    let total_size = Vec2::new(size.max(34.0_f32), size + 24.0_f32);
     let (rect, mut response) = ui.allocate_exact_size(total_size, Sense::click_and_drag());
 
     if labels.is_empty() {
@@ -698,14 +707,14 @@ fn draw_knob_visual(
     let radius = size * 0.33_f32;
 
     painter.text(
-        Pos2::new(rect.center().x, rect.bottom() - 12.0_f32),
+        Pos2::new(rect.center().x, rect.bottom() - 14.5_f32),
         Align2::CENTER_CENTER,
         label,
         FontId::proportional(9.0_f32),
         Color32::from_rgb(188, 196, 210),
     );
     painter.text(
-        Pos2::new(rect.center().x, rect.bottom() - 2.0_f32),
+        Pos2::new(rect.center().x, rect.bottom() - 5.0_f32),
         Align2::CENTER_CENTER,
         val_text,
         FontId::monospace(9.0_f32),

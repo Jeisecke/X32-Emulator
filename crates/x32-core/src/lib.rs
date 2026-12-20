@@ -28,6 +28,7 @@ pub use midi::{apply_x32_midi, MidiMessage};
 pub use osc::{apply_x32_osc, decode_osc, encode_osc, OscApplyResult, OscArg, OscMessage};
 pub use patchbay::{
     Cable, CableColor, CableKind, JackId, ListenPoint, MicType, PatchInputSource, PatchbayState,
+    StageboxUnit,
 };
 pub use routing::{
     AuxInRemap, InputBlockSource, MonitorConfig, MonitorSource, OscillatorType, OutputAssignment,
@@ -825,6 +826,34 @@ mod tests {
         assert!(pb
             .connect(JackId::S16Aes50A, JackId::X32LocalIn(1), CableColor::Blue)
             .is_err());
+    }
+
+    #[test]
+    fn multi_stagebox_add_daisy_chain_and_remove() {
+        let mut pb = PatchbayState::default();
+        let id0 = pb.add_stagebox().expect("stagebox 0");
+        let id1 = pb.add_stagebox().expect("stagebox 1");
+        assert_eq!(id0, 0);
+        assert_eq!(id1, 1);
+        assert_eq!(pb.stagebox_connected_port(id0), Some(0));
+        // Second S16 daisy-chains on AES50-A slot 1 without disconnecting S16 #1
+        assert_eq!(pb.stagebox_connected_port(id1), Some(0));
+        pb.quick_patch_stagebox_stems(id0, 0);
+        pb.quick_patch_stagebox_stems(id1, 16);
+        assert_eq!(
+            pb.input_source_for_stagebox_in(id1, 0),
+            Some(PatchInputSource::StageStem(16))
+        );
+        // Move second S16 to AES50-B
+        pb.set_stagebox_aes50(id1, 1, 0);
+        assert_eq!(pb.stagebox_connected_port(id1), Some(1));
+        assert_eq!(pb.stagebox_connected_port(id0), Some(0));
+        // Remove first S16; second remains intact
+        pb.remove_stagebox(id0);
+        assert_eq!(pb.stageboxes.len(), 1);
+        assert_eq!(pb.stagebox_connected_port(id0), None);
+        assert_eq!(pb.stagebox_connected_port(id1), Some(1));
+        assert!(!pb.cables.iter().any(|c| c.from.belongs_to_stagebox(id0) || c.to.belongs_to_stagebox(id0)));
     }
 
     #[test]

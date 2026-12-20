@@ -2072,8 +2072,8 @@ pub fn hw_dot_black_knob_at(
 
         // MIN / MAX labels
         let ly = center.y + knob_radius + 13.0_f32;
-        p.text(Pos2::new(center.x - knob_radius * 0.85_f32, ly), Align2::CENTER_CENTER, min_label, FontId::proportional(7.5_f32), ink);
-        p.text(Pos2::new(center.x + knob_radius * 0.85_f32, ly), Align2::CENTER_CENTER, max_label, FontId::proportional(7.5_f32), ink);
+        p.text(Pos2::new(center.x - (knob_radius + 3.0_f32), ly), Align2::CENTER_CENTER, min_label, FontId::proportional(7.5_f32), ink);
+        p.text(Pos2::new(center.x + (knob_radius + 3.0_f32), ly), Align2::CENTER_CENTER, max_label, FontId::proportional(7.5_f32), ink);
 
         // Drop shadow + glossy black cylindrical body
         p.circle_filled(

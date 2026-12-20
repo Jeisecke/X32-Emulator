@@ -156,16 +156,18 @@ pub fn scribble_strip_ex_link(
             );
         }
 
-        let name_x = if width >= 54.0_f32 {
-            rect.center().x + 6.0_f32
-        } else {
-            rect.center().x
-        };
-        painter.text(
-            Pos2::new(name_x, rect.top() + 11.5_f32),
+        let left_pad = if width >= 54.0_f32 { 23.0_f32 } else { 3.0_f32 };
+        let right_pad = if stereo_link && width >= 44.0_f32 { 19.0_f32 } else { 3.0_f32 };
+        let name_rect = Rect::from_min_max(
+            Pos2::new(rect.left() + left_pad, rect.top() + 2.0_f32),
+            Pos2::new((rect.right() - right_pad).max(rect.left() + left_pad + 4.0_f32), rect.top() + 20.0_f32),
+        );
+        let name_p = painter.with_clip_rect(name_rect);
+        name_p.text(
+            Pos2::new(name_rect.center().x, rect.top() + 11.0_f32),
             Align2::CENTER_CENTER,
             &strip.name,
-            FontId::proportional(if width < 48.0_f32 { 9.5_f32 } else { 10.5_f32 }),
+            FontId::proportional(if width < 48.0_f32 { 9.5_f32 } else { 10.0_f32 }),
             fg,
         );
 

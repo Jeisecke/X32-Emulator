@@ -302,7 +302,7 @@ fn render_plate_pcm70_faceplate(
     let (body, mut changed) = begin_chassis(
         ui,
         avail_w,
-        152.0_f32,
+        190.0_f32,
         Color32::from_rgb(44, 52, 62),
         Color32::from_rgb(28, 33, 40),
         Color32::from_rgb(20, 24, 30),
@@ -319,8 +319,8 @@ fn render_plate_pcm70_faceplate(
     );
     let kr = 16.0_f32;
     let xs = |i: usize| -> f32 { body.left() + (i as f32 + 0.5_f32) * (body.width() / 6.0_f32) };
-    let y1 = body.top() + 30.0_f32;
-    let y2 = body.top() + 92.0_f32;
+    let y1 = body.top() + 40.0_f32;
+    let y2 = body.top() + 120.0_f32;
 
     changed |= hw_dot_black_knob_at(ui, "pl_pd", Pos2::new(xs(0), y1), kr, &mut slot.rev_pre_delay_ms, 0.0_f32, 200.0_f32, 16.0_f32, 1.0_f32, "PRE DELAY", "0", "200", |v| format!("{v:.0} ms"), "Pre-Delay").changed();
     changed |= hw_dot_black_knob_at(ui, "pl_dec", Pos2::new(xs(1), y1), kr, &mut slot.rev_decay_s, 0.25_f32, 10.0_f32, 2.0_f32, 0.05_f32, "DECAY", "0.25", "10s", |v| format!("{v:.2} s"), "Plate Decay").changed();
@@ -353,7 +353,7 @@ fn render_480l_env_reverb(
     let (body, mut changed) = begin_chassis(
         ui,
         avail_w,
-        152.0_f32,
+        186.0_f32,
         Color32::from_rgb(42, 26, 48),
         Color32::from_rgb(26, 18, 32),
         Color32::from_rgb(18, 13, 22),
@@ -392,8 +392,8 @@ fn render_480l_env_reverb(
     let right_x = vis_r.right() + 10.0_f32;
     let rw = (body.right() - right_x).max(160.0_f32);
     let rx = |i: usize| -> f32 { right_x + (i as f32 + 0.5_f32) * (rw / 4.0_f32) };
-    let y1 = body.top() + 26.0_f32;
-    let y2 = body.top() + 88.0_f32;
+    let y1 = body.top() + 38.0_f32;
+    let y2 = body.top() + 116.0_f32;
     let bx = |i: usize| -> f32 { body.left() + (i as f32 + 0.5_f32) * (body.width() / 5.0_f32) };
 
     changed |= hw_dot_black_knob_at(ui, "e480_pd", Pos2::new(rx(0), y1), kr, &mut slot.rev_pre_delay_ms, 0.0_f32, 200.0_f32, 10.0_f32, 1.0_f32, "PRE DLY", "0", "200", |v| format!("{v:.0} ms"), "Pre-Delay").changed();
@@ -428,7 +428,7 @@ fn render_stereo_delay_faceplate(
     let (body, mut changed) = begin_chassis(
         ui,
         avail_w,
-        152.0_f32,
+        186.0_f32,
         Color32::from_rgb(28, 44, 42),
         Color32::from_rgb(18, 28, 28),
         Color32::from_rgb(12, 20, 20),
@@ -445,8 +445,8 @@ fn render_stereo_delay_faceplate(
     );
     let kr = 14.5_f32;
     let xs = |i: usize| -> f32 { body.left() + (i as f32 + 0.5_f32) * (body.width() / 6.0_f32) };
-    let y1 = body.top() + 28.0_f32;
-    let y2 = body.top() + 92.0_f32;
+    let y1 = body.top() + 38.0_f32;
+    let y2 = body.top() + 116.0_f32;
 
     changed |= hw_dot_black_knob_at(ui, "sd_mix", Pos2::new(xs(0), y1), kr, &mut slot.fx_mix, 0.0_f32, 1.0_f32, 1.0_f32, 0.02_f32, "MIX", "0", "100", |v| format!("{:.0}%", v * 100.0_f32), "Wet-Mix").changed();
     changed |= hw_dot_black_knob_at(ui, "sd_tl", Pos2::new(xs(1), y1), kr, &mut slot.dly_time_l_ms, 5.0_f32, 3000.0_f32, 360.0_f32, 1.0_f32, "TIME L", "5", "3000", |v| format!("{v:.0} ms"), "Delay-Zeit Links (bis 3 s)").changed();
@@ -502,15 +502,15 @@ fn render_three_tap_delay_faceplate(
     let tip = fx_overview_tooltip(slot.fx_type);
     let accent = Color32::from_rgb(80, 235, 165);
     let (body, mut changed) = begin_chassis(
-        ui, avail_w, 152.0_f32,
+        ui, avail_w, 186.0_f32,
         Color32::from_rgb(24, 42, 40), Color32::from_rgb(16, 26, 28), Color32::from_rgb(12, 18, 20),
         Color32::from_rgb(12, 16, 18), accent, "3-TAP DELAY", "BASE + TAP A + TAP B MATRIX", false,
         &mut slot.fx_active, "3tap", in_db, out_db, tip,
     );
     let kr = 14.0_f32;
     let xs = |i: usize| -> f32 { body.left() + (i as f32 + 0.5_f32) * (body.width() / 6.0_f32) };
-    let y1 = body.top() + 28.0_f32;
-    let y2 = body.top() + 92.0_f32;
+    let y1 = body.top() + 38.0_f32;
+    let y2 = body.top() + 116.0_f32;
 
     changed |= hw_dot_black_knob_at(ui, "3t_time", Pos2::new(xs(0), y1), kr, &mut slot.dly_time_l_ms, 5.0_f32, 3000.0_f32, 400.0_f32, 1.0_f32, "TIME BASE", "5", "3s", |v| format!("{v:.0} ms"), "Basis-Delay-Zeit").changed();
     changed |= hw_dot_black_knob_at(ui, "3t_bg", Pos2::new(xs(1), y1), kr, &mut slot.dly_base_gain, 0.0_f32, 1.0_f32, 1.0_f32, 0.02_f32, "GAIN BASE", "0", "100", |v| format!("{:.0}%", v * 100.0_f32), "Gain Basis-Tap").changed();
@@ -574,15 +574,15 @@ fn render_combo_faceplate(
         ComboKind::DelayFlanger => ("DELAY + FLANGER", "D-TWO PATTERN & FLANGER", Color32::from_rgb(115, 225, 235)),
     };
     let (body, mut changed) = begin_chassis(
-        ui, avail_w, 154.0_f32,
+        ui, avail_w, 186.0_f32,
         Color32::from_rgb(32, 38, 52), Color32::from_rgb(20, 24, 34), Color32::from_rgb(14, 17, 24),
         Color32::from_rgb(12, 15, 20), accent, title, sub, false,
         &mut slot.fx_active, title, in_db, out_db, tip,
     );
     let kr = 13.5_f32;
     let xs = |i: usize| -> f32 { body.left() + (i as f32 + 0.5_f32) * (body.width() / 6.0_f32) };
-    let y1 = body.top() + 26.0_f32;
-    let y2 = body.top() + 88.0_f32;
+    let y1 = body.top() + 38.0_f32;
+    let y2 = body.top() + 116.0_f32;
 
     // Top row: Shared Mix/Balance + Left Engine (Delay or Chorus/Flanger)
     changed |= hw_dot_black_knob_at(ui, ("cm_bal", kind as u8), Pos2::new(xs(0), y1), kr, &mut slot.combo_balance, -100.0_f32, 100.0_f32, 0.0_f32, 2.0_f32, "BALANCE", "A", "B", |v| format!("{v:+.0}%"), "Balance zwischen Effekt A & B").changed();
@@ -654,7 +654,7 @@ fn render_chorus_flanger_faceplate(
     let tip = fx_overview_tooltip(slot.fx_type);
     let accent = if is_flanger { Color32::from_rgb(80, 220, 248) } else { Color32::from_rgb(175, 130, 255) };
     let (body, mut changed) = begin_chassis(
-        ui, avail_w, 152.0_f32,
+        ui, avail_w, 186.0_f32,
         if is_flanger { Color32::from_rgb(28, 46, 56) } else { Color32::from_rgb(38, 34, 62) },
         if is_flanger { Color32::from_rgb(18, 30, 38) } else { Color32::from_rgb(26, 22, 44) },
         Color32::from_rgb(14, 16, 24),
@@ -666,8 +666,8 @@ fn render_chorus_flanger_faceplate(
     );
     let kr = 14.5_f32;
     let xs = |i: usize| -> f32 { body.left() + (i as f32 + 0.5_f32) * (body.width() / 6.0_f32) };
-    let y1 = body.top() + 26.0_f32;
-    let y2 = body.top() + 90.0_f32;
+    let y1 = body.top() + 38.0_f32;
+    let y2 = body.top() + 116.0_f32;
 
     changed |= hw_dot_black_knob_at(ui, "cf_spd", Pos2::new(xs(0), y1), kr, &mut slot.cho_rate_hz, 0.05_f32, 10.0_f32, 0.65_f32, 0.05_f32, "SPEED", "0.05", "10", |v| format!("{v:.2} Hz"), "LFO-Rate").changed();
     changed |= hw_dot_black_knob_at(ui, "cf_wl", Pos2::new(xs(1), y1), kr, &mut slot.mod_width_l, 0.0_f32, 100.0_f32, 50.0_f32, 1.0_f32, "WIDTH L", "0", "100", |v| format!("{v:.0}%"), "Modulationsbreite Links").changed();
@@ -705,15 +705,15 @@ fn render_phaser_faceplate(
     let tip = fx_overview_tooltip(slot.fx_type);
     let accent = Color32::from_rgb(255, 148, 56);
     let (body, mut changed) = begin_chassis(
-        ui, avail_w, 152.0_f32,
+        ui, avail_w, 186.0_f32,
         Color32::from_rgb(66, 32, 18), Color32::from_rgb(44, 22, 14), Color32::from_rgb(28, 14, 10),
         Color32::from_rgb(16, 12, 10), accent, "STEREO PHASER", "UP TO 12-STAGE ALLPASS + ENV", false,
         &mut slot.fx_active, "phaser", in_db, out_db, tip,
     );
     let kr = 14.0_f32;
     let xs = |i: usize| -> f32 { body.left() + (i as f32 + 0.5_f32) * (body.width() / 6.0_f32) };
-    let y1 = body.top() + 26.0_f32;
-    let y2 = body.top() + 90.0_f32;
+    let y1 = body.top() + 38.0_f32;
+    let y2 = body.top() + 116.0_f32;
 
     changed |= hw_dot_black_knob_at(ui, "ph_spd", Pos2::new(xs(0), y1), kr, &mut slot.cho_rate_hz, 0.05_f32, 10.0_f32, 0.55_f32, 0.05_f32, "SPEED", "0.05", "10", |v| format!("{v:.2} Hz"), "LFO-Rate").changed();
     changed |= hw_dot_black_knob_at(ui, "ph_dep", Pos2::new(xs(1), y1), kr, &mut slot.cho_depth, 0.0_f32, 1.0_f32, 0.65_f32, 0.02_f32, "DEPTH", "0", "100", |v| format!("{:.0}%", v * 100.0_f32), "Sweep-Tiefe").changed();
@@ -750,15 +750,15 @@ fn render_tremolo_faceplate(
     let tip = fx_overview_tooltip(slot.fx_type);
     let accent = Color32::from_rgb(250, 210, 75);
     let (body, mut changed) = begin_chassis(
-        ui, avail_w, 152.0_f32,
+        ui, avail_w, 186.0_f32,
         Color32::from_rgb(56, 44, 24), Color32::from_rgb(38, 30, 18), Color32::from_rgb(24, 18, 12),
         Color32::from_rgb(16, 13, 10), accent, "TREMOLO / PANNER", "ANALOG BIAS LFO + ENVELOPE", false,
         &mut slot.fx_active, "trem", in_db, out_db, tip,
     );
     let kr = 14.5_f32;
     let xs = |i: usize| -> f32 { body.left() + (i as f32 + 0.5_f32) * (body.width() / 5.0_f32) };
-    let y1 = body.top() + 26.0_f32;
-    let y2 = body.top() + 90.0_f32;
+    let y1 = body.top() + 38.0_f32;
+    let y2 = body.top() + 116.0_f32;
     changed |= hw_dot_black_knob_at(ui, "tr_spd", Pos2::new(xs(0), y1), kr, &mut slot.cho_rate_hz, 0.05_f32, 12.0_f32, 3.0_f32, 0.05_f32, "SPEED", "0.05", "12", |v| format!("{v:.2} Hz"), "Tremolo-Rate").changed();
     changed |= hw_dot_black_knob_at(ui, "tr_ph", Pos2::new(xs(1), y1), kr, &mut slot.mod_phase_deg, 0.0_f32, 180.0_f32, 180.0_f32, 2.0_f32, "PHASE", "0°", "180°", |v| format!("{v:.0}°"), "0° = Tremolo, 180° = Auto-Pan").changed();
     let mut wi = (slot.mod_wave_idx as usize).min(6);
@@ -817,14 +817,14 @@ fn render_rotary_faceplate(
     let tip = fx_overview_tooltip(slot.fx_type);
     let accent = Color32::from_rgb(245, 180, 75);
     let (body, mut changed) = begin_chassis(
-        ui, avail_w, 152.0_f32,
+        ui, avail_w, 186.0_f32,
         Color32::from_rgb(66, 38, 22), Color32::from_rgb(44, 26, 16), Color32::from_rgb(28, 16, 10),
         Color32::from_rgb(16, 12, 10), accent, "ROTARY SPEAKER", "LESLIE 122 INERTIAL CABINET", false,
         &mut slot.fx_active, "rotary", in_db, out_db, tip,
     );
 
     // Animated Horn & Drum rotor window on left
-    let vis_r = Rect::from_min_size(body.min + Vec2::new(2.0_f32, 8.0_f32), Vec2::new(104.0_f32, 88.0_f32));
+    let vis_r = Rect::from_min_size(body.min + Vec2::new(2.0_f32, 22.0_f32), Vec2::new(104.0_f32, 108.0_f32));
     let now_s = ui.input(|i| i.time) as f32;
     let spd = if slot.rotary_stop {
         0.0_f32
@@ -851,8 +851,8 @@ fn render_rotary_faceplate(
     let rw = (body.right() - x0).max(180.0_f32);
     let rx = |i: usize| -> f32 { x0 + (i as f32 + 0.5_f32) * (rw / 4.0_f32) };
     let kr = 14.5_f32;
-    let y1 = body.top() + 28.0_f32;
-    let y2 = body.top() + 88.0_f32;
+    let y1 = body.top() + 38.0_f32;
+    let y2 = body.top() + 116.0_f32;
 
     changed |= hw_dot_black_knob_at(ui, "rt_lo", Pos2::new(rx(0), y1), kr, &mut slot.rotary_lo_speed, 0.1_f32, 4.0_f32, 0.7_f32, 0.05_f32, "LO SPEED", "0.1", "4", |v| format!("{v:.2} Hz"), "Langsame Geschwindigkeit").changed();
     changed |= hw_dot_black_knob_at(ui, "rt_hi", Pos2::new(rx(1), y1), kr, &mut slot.rotary_hi_speed, 2.0_f32, 10.0_f32, 6.2_f32, 0.1_f32, "HI SPEED", "2", "10", |v| format!("{v:.1} Hz"), "Schnelle Geschwindigkeit").changed();
@@ -877,15 +877,15 @@ fn render_mood_filter_faceplate(
     let tip = fx_overview_tooltip(slot.fx_type);
     let accent = Color32::from_rgb(235, 115, 250);
     let (body, mut changed) = begin_chassis(
-        ui, avail_w, 154.0_f32,
+        ui, avail_w, 186.0_f32,
         Color32::from_rgb(36, 26, 24), Color32::from_rgb(20, 18, 22), Color32::from_rgb(14, 12, 16),
         Color32::from_rgb(76, 44, 24), accent, "MOOD FILTER", "MINIMOOG 2/4-POLE LADDER VCF", false,
         &mut slot.fx_active, "mood", in_db, out_db, tip,
     );
     let kr = 14.0_f32;
     let xs = |i: usize| -> f32 { body.left() + (i as f32 + 0.5_f32) * (body.width() / 6.0_f32) };
-    let y1 = body.top() + 26.0_f32;
-    let y2 = body.top() + 90.0_f32;
+    let y1 = body.top() + 38.0_f32;
+    let y2 = body.top() + 116.0_f32;
 
     changed |= hw_dot_black_knob_at(ui, "mf_spd", Pos2::new(xs(0), y1), kr, &mut slot.cho_rate_hz, 0.05_f32, 10.0_f32, 0.65_f32, 0.05_f32, "SPEED", "0.05", "10", |v| format!("{v:.2} Hz"), "LFO-Geschwindigkeit").changed();
     changed |= hw_dot_black_knob_at(ui, "mf_dep", Pos2::new(xs(1), y1), kr, &mut slot.cho_depth, 0.0_f32, 1.0_f32, 0.45_f32, 0.02_f32, "DEPTH", "0", "100", |v| format!("{:.0}%", v * 100.0_f32), "LFO-Modulationstiefe").changed();

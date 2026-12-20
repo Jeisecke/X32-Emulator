@@ -6,6 +6,7 @@ use x32_core::{
 };
 
 use crate::remote::RemoteController;
+use crate::views::tft_extra::AssignSubTab;
 use crate::views::tft_screen::{render_tft_section, HomeSubTab, TftMainPage, TftUiState};
 use crate::widgets::{
     channel_status_leds, gr_meter_vertical, led_button, level_meter_vertical, motorized_fader,
@@ -147,9 +148,9 @@ pub fn render_console_view(
     );
 
     // Top row: Channel Strip + Top Hardware Bar (Left) + 7" TFT (Right)
-    let strip_w = (top_rect.width() * 0.43_f32)
-        .clamp(280.0_f32, 575.0_f32)
-        .min(top_rect.width() * 0.48_f32);
+    let strip_w = (top_rect.width() * 0.39_f32)
+        .clamp(280.0_f32, 520.0_f32)
+        .min(top_rect.width() * 0.44_f32);
     let strip_rect = Rect::from_min_max(
         top_rect.min,
         Pos2::new(top_rect.left() + strip_w, top_rect.bottom()),
@@ -183,7 +184,7 @@ pub fn render_console_view(
     // 2. Slim Center BUSES/GROUPS column (Sends on Fader + Right Layer buttons)
     // 3. Right Fader Bank (8 Bus/DCA/Mtx faders + MAIN LR)
     // 4. Far-Right Workflow Column (SCENES UNDO/GO + ASSIGN 1-8 + MUTE GROUPS 1-6)
-    let far_right_w = (bot_rect.width() * 0.095_f32).clamp(84.0_f32, 114.0_f32);
+    let far_right_w = (bot_rect.width() * 0.13_f32).clamp(132.0_f32, 178.0_f32);
     let center_w = (bot_rect.width() * 0.055_f32).clamp(54.0_f32, 70.0_f32);
     let rem_w = (bot_rect.width() - center_w - far_right_w - gap * 3.0_f32).max(200.0_f32);
     let left_bank_w = (rem_w * (8.9_f32 / 18.0_f32)).floor();
@@ -507,7 +508,10 @@ fn render_channel_strip(
         "PREAMP",
         ui_state.tft.page == TftMainPage::Home && ui_state.tft.home_tab == HomeSubTab::Config,
         |ui, box_in| {
-            let knob_sz = (box_in.width() / 2.9_f32).clamp(21.0_f32, 31.0_f32);
+            let knob_sz = (box_in.width() / 2.7_f32)
+                .min(box_in.height() * 0.42_f32)
+                .clamp(22.0_f32, 40.0_f32);
+            let btn_h = if box_in.height() > 110.0_f32 { 21.0_f32 } else { 18.0_f32 };
             match selected {
                 SelectedStrip::Input(ch_idx) => {
                     let ch = &mut console.channels[ch_idx];
@@ -517,24 +521,25 @@ fn render_channel_strip(
                             ui, "GAIN", &mut ch.preamp.gain_db, -12.0, 60.0, 0.0, "dB",
                             x32_orange, knob_sz,
                         ).changed();
-                        level_meter_vertical(ui, meters.ch_pre_db[ch_idx], 6.0_f32, knob_sz + 14.0_f32);
+                        level_meter_vertical(ui, meters.ch_pre_db[ch_idx], 6.0_f32, knob_sz + 18.0_f32);
                         changed |= rotary_knob(
                             ui, "HPF", &mut ch.preamp.low_cut_freq, 20.0, 400.0, 80.0, "Hz",
                             x32_orange, knob_sz,
                         ).changed();
                     });
+                    ui.add_space(4.0_f32);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0_f32;
-                        let bw = ((box_in.width() - 6.0_f32) / 3.0_f32).clamp(22.0_f32, 40.0_f32);
-                        if led_button(ui, "+48V", ch.preamp.phantom_48v, LedColor::Red, Vec2::new(bw, 18.0_f32), false).clicked() {
+                        let bw = ((box_in.width() - 6.0_f32) / 3.0_f32).clamp(22.0_f32, 44.0_f32);
+                        if led_button(ui, "+48V", ch.preamp.phantom_48v, LedColor::Red, Vec2::new(bw, btn_h), false).clicked() {
                             ch.preamp.phantom_48v = !ch.preamp.phantom_48v;
                             changed = true;
                         }
-                        if led_button(ui, "Ø", ch.preamp.phase_invert, LedColor::Amber, Vec2::new(bw, 18.0_f32), false).clicked() {
+                        if led_button(ui, "Ø", ch.preamp.phase_invert, LedColor::Amber, Vec2::new(bw, btn_h), false).clicked() {
                             ch.preamp.phase_invert = !ch.preamp.phase_invert;
                             changed = true;
                         }
-                        if led_button(ui, "LC", ch.preamp.low_cut_on, LedColor::Amber, Vec2::new(bw, 18.0_f32), false).clicked() {
+                        if led_button(ui, "LC", ch.preamp.low_cut_on, LedColor::Amber, Vec2::new(bw, btn_h), false).clicked() {
                             ch.preamp.low_cut_on = !ch.preamp.low_cut_on;
                             changed = true;
                         }
@@ -569,7 +574,10 @@ fn render_channel_strip(
         "GATE",
         ui_state.tft.page == TftMainPage::Home && ui_state.tft.home_tab == HomeSubTab::Gate,
         |ui, box_in| {
-            let knob_sz = (box_in.width() * 0.44_f32).clamp(21.0_f32, 31.0_f32);
+            let knob_sz = (box_in.width() * 0.46_f32)
+                .min(box_in.height() * 0.42_f32)
+                .clamp(22.0_f32, 40.0_f32);
+            let btn_h = if box_in.height() > 110.0_f32 { 21.0_f32 } else { 18.0_f32 };
             if let SelectedStrip::Input(ch_idx) = selected {
                 let ch = &mut console.channels[ch_idx];
                 ui.horizontal(|ui| {
@@ -578,10 +586,11 @@ fn render_channel_strip(
                         ui, "THR", &mut ch.gate.threshold_db, -80.0, 0.0, -50.0, "dB",
                         x32_orange, knob_sz,
                     ).changed();
-                    gr_meter_vertical(ui, meters.ch_gate_gr_db[ch_idx], 7.0_f32, knob_sz + 14.0_f32);
+                    gr_meter_vertical(ui, meters.ch_gate_gr_db[ch_idx], 7.0_f32, knob_sz + 18.0_f32);
                 });
-                let bw = (box_in.width() - 4.0_f32).clamp(36.0_f32, 82.0_f32);
-                if led_button(ui, "GATE", ch.gate.on, LedColor::Amber, Vec2::new(bw, 18.0_f32), false).clicked() {
+                ui.add_space(4.0_f32);
+                let bw = (box_in.width() - 4.0_f32).clamp(36.0_f32, 92.0_f32);
+                if led_button(ui, "GATE", ch.gate.on, LedColor::Amber, Vec2::new(bw, btn_h), false).clicked() {
                     ch.gate.on = !ch.gate.on;
                     changed = true;
                 }
@@ -606,7 +615,10 @@ fn render_channel_strip(
         "DYNAMICS",
         ui_state.tft.page == TftMainPage::Home && ui_state.tft.home_tab == HomeSubTab::Dyn,
         |ui, box_in| {
-            let knob_sz = (box_in.width() / 2.9_f32).clamp(21.0_f32, 31.0_f32);
+            let knob_sz = (box_in.width() / 2.7_f32)
+                .min(box_in.height() * 0.42_f32)
+                .clamp(22.0_f32, 40.0_f32);
+            let btn_h = if box_in.height() > 110.0_f32 { 21.0_f32 } else { 18.0_f32 };
             if let Some((dyn_cfg, gr_db)) = strip_dynamics_and_gr(console, meters) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0_f32;
@@ -618,10 +630,11 @@ fn render_channel_strip(
                         ui, "RAT", &mut dyn_cfg.ratio, 1.1, 100.0, 3.0, ":1",
                         x32_orange, knob_sz,
                     ).changed();
-                    gr_meter_vertical(ui, gr_db, 7.0_f32, knob_sz + 14.0_f32);
+                    gr_meter_vertical(ui, gr_db, 7.0_f32, knob_sz + 18.0_f32);
                 });
-                let bw = (box_in.width() - 4.0_f32).clamp(40.0_f32, 92.0_f32);
-                if led_button(ui, "COMP", dyn_cfg.on, LedColor::Amber, Vec2::new(bw, 18.0_f32), false).clicked() {
+                ui.add_space(4.0_f32);
+                let bw = (box_in.width() - 4.0_f32).clamp(40.0_f32, 100.0_f32);
+                if led_button(ui, "COMP", dyn_cfg.on, LedColor::Amber, Vec2::new(bw, btn_h), false).clicked() {
                     dyn_cfg.on = !dyn_cfg.on;
                     changed = true;
                 }
@@ -650,7 +663,10 @@ fn render_channel_strip(
                 let num_bands = bands.len().max(1);
                 let b_idx = ui_state.tft.active_eq_band.min(num_bands - 1);
                 ui_state.tft.active_eq_band = b_idx;
-                let knob_sz = (box_in.width() / 3.6_f32).clamp(20.0_f32, 29.0_f32);
+                let knob_sz = (box_in.width() / 3.4_f32)
+                    .min(box_in.height() * 0.42_f32)
+                    .clamp(21.0_f32, 36.0_f32);
+                let btn_h = if box_in.height() > 110.0_f32 { 20.0_f32 } else { 17.0_f32 };
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0_f32;
                     let b = &mut bands[b_idx];
@@ -667,6 +683,7 @@ fn render_channel_strip(
                         x32_orange, knob_sz,
                     ).changed();
                 });
+                ui.add_space(4.0_f32);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 1.5_f32;
                     let eq_bw = (box_in.width() * 0.16_f32).clamp(20.0_f32, 28.0_f32);
@@ -674,12 +691,12 @@ fn render_channel_strip(
                     let rem_w = (box_in.width() - eq_bw - mode_bw - (num_bands as f32 + 2.0_f32) * 1.5_f32).max(40.0_f32);
                     let b_bw = (rem_w / num_bands as f32).clamp(15.0_f32, 26.0_f32);
 
-                    if led_button(ui, "EQ", *eq_on, LedColor::Amber, Vec2::new(eq_bw, 17.0_f32), false).clicked() {
+                    if led_button(ui, "EQ", *eq_on, LedColor::Amber, Vec2::new(eq_bw, btn_h), false).clicked() {
                         *eq_on = !*eq_on;
                         changed = true;
                     }
                     let cur_mode = bands[b_idx].mode;
-                    if led_button(ui, cur_mode.label(), true, LedColor::White, Vec2::new(mode_bw, 17.0_f32), false)
+                    if led_button(ui, cur_mode.label(), true, LedColor::White, Vec2::new(mode_bw, btn_h), false)
                         .on_hover_text("EQ-Filtertyp weiterschalten (PEQ / VEQ / LShv / HShv / LCut / HCut)")
                         .clicked()
                     {
@@ -700,7 +717,7 @@ fn render_channel_strip(
                             lbl,
                             ui_state.tft.active_eq_band == i,
                             LedColor::Amber,
-                            Vec2::new(b_bw, 17.0_f32),
+                            Vec2::new(b_bw, btn_h),
                             false,
                         ).clicked() {
                             ui_state.tft.active_eq_band = i;
@@ -755,15 +772,19 @@ fn render_channel_strip(
                     }
                 });
                 let base = ui_state.bus_send_bank * 4;
-                let knob_sz = (box_in.width() / 4.8_f32).clamp(19.0_f32, 25.0_f32);
+                let knob_sz = (box_in.width() / 4.6_f32)
+                    .min(box_in.height() * 0.36_f32)
+                    .clamp(19.0_f32, 28.0_f32);
                 let btn_w = ((box_in.width() - 8.0_f32) / 4.0_f32).clamp(20.0_f32, 34.0_f32);
+                let snd_btn_h = if box_in.height() > 110.0_f32 { 17.0_f32 } else { 14.0_f32 };
+                ui.add_space(2.0_f32);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0_f32;
                     for offset in 0..4 {
                         let b = base + offset;
                         let is_sub = sends[b].tap == SendTapPoint::SubGroup;
                         ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0_f32;
+                            ui.spacing_mut().item_spacing.y = 2.0_f32;
                             if is_sub {
                                 ui.add_space(knob_sz * 0.35_f32);
                                 ui.label(
@@ -776,7 +797,7 @@ fn render_channel_strip(
                                     "SUB",
                                     sends[b].on,
                                     LedColor::Blue,
-                                    Vec2::new(btn_w, 17.0_f32),
+                                    Vec2::new(btn_w, snd_btn_h + 2.0_f32),
                                     false,
                                 )
                                 .on_hover_text(format!("Subgruppe Bus {} zuweisen/trennen (Unity 0 dB)", b + 1))
@@ -803,7 +824,7 @@ fn render_channel_strip(
                                     "ON",
                                     sends[b].on,
                                     LedColor::Green,
-                                    Vec2::new(btn_w, 13.0_f32),
+                                    Vec2::new(btn_w, snd_btn_h),
                                     false,
                                 )
                                 .clicked()
@@ -871,7 +892,10 @@ fn render_channel_strip(
         "MAIN",
         ui_state.tft.page == TftMainPage::Home && ui_state.tft.home_tab == HomeSubTab::Main,
         |ui, box_in| {
-            let knob_sz = (box_in.width() * 0.62_f32).clamp(20.0_f32, 29.0_f32);
+            let knob_sz = (box_in.width() * 0.62_f32)
+                .min(box_in.height() * 0.42_f32)
+                .clamp(22.0_f32, 38.0_f32);
+            let btn_h = if box_in.height() > 110.0_f32 { 20.0_f32 } else { 17.0_f32 };
             let bw = ((box_in.width() - 4.0_f32) * 0.5_f32).clamp(18.0_f32, 36.0_f32);
             match selected {
                 SelectedStrip::Input(i) => {
@@ -880,13 +904,14 @@ fn render_channel_strip(
                         ui, "PAN", &mut ch.pan, -1.0, 1.0, 0.0, "Pan",
                         x32_orange, knob_sz,
                     ).changed();
+                    ui.add_space(4.0_f32);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0_f32;
-                        if led_button(ui, "ST", ch.main_st, LedColor::Amber, Vec2::new(bw, 17.0_f32), false).clicked() {
+                        if led_button(ui, "ST", ch.main_st, LedColor::Amber, Vec2::new(bw, btn_h), false).clicked() {
                             ch.main_st = !ch.main_st;
                             changed = true;
                         }
-                        if led_button(ui, "M/C", ch.main_mono, LedColor::Amber, Vec2::new(bw, 17.0_f32), false).clicked() {
+                        if led_button(ui, "M/C", ch.main_mono, LedColor::Amber, Vec2::new(bw, btn_h), false).clicked() {
                             ch.main_mono = !ch.main_mono;
                             changed = true;
                         }
@@ -898,13 +923,14 @@ fn render_channel_strip(
                         ui, "PAN", &mut aux.pan, -1.0, 1.0, 0.0, "Pan",
                         x32_orange, knob_sz,
                     ).changed();
+                    ui.add_space(4.0_f32);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0_f32;
-                        if led_button(ui, "ST", aux.main_st, LedColor::Amber, Vec2::new(bw, 17.0_f32), false).clicked() {
+                        if led_button(ui, "ST", aux.main_st, LedColor::Amber, Vec2::new(bw, btn_h), false).clicked() {
                             aux.main_st = !aux.main_st;
                             changed = true;
                         }
-                        if led_button(ui, "M/C", aux.main_mono, LedColor::Amber, Vec2::new(bw, 17.0_f32), false).clicked() {
+                        if led_button(ui, "M/C", aux.main_mono, LedColor::Amber, Vec2::new(bw, btn_h), false).clicked() {
                             aux.main_mono = !aux.main_mono;
                             changed = true;
                         }
@@ -916,7 +942,8 @@ fn render_channel_strip(
                         ui, "BAL", &mut fx.pan, -1.0, 1.0, 0.0, "Pan",
                         x32_orange, knob_sz,
                     ).changed();
-                    if led_button(ui, "LR", fx.main_st, LedColor::Amber, Vec2::new((box_in.width() - 2.0_f32).max(28.0_f32), 17.0_f32), false).clicked() {
+                    ui.add_space(4.0_f32);
+                    if led_button(ui, "LR", fx.main_st, LedColor::Amber, Vec2::new((box_in.width() - 2.0_f32).max(28.0_f32), btn_h), false).clicked() {
                         fx.main_st = !fx.main_st;
                         changed = true;
                     }
@@ -2002,10 +2029,10 @@ fn render_far_right_workflow_column(
 
     let inner = rect.shrink(4.0_f32);
     let gap = 4.0_f32;
-    let h_avail = (inner.height() - gap * 2.0_f32).max(120.0_f32);
-    let scenes_h = (h_avail * 0.28_f32).clamp(62.0_f32, 84.0_f32);
-    let mute_h = (h_avail * 0.31_f32).clamp(64.0_f32, 92.0_f32);
-    let assign_h = (h_avail - scenes_h - mute_h).max(66.0_f32);
+    let h_avail = (inner.height() - gap * 2.0_f32).max(160.0_f32);
+    let scenes_h = (h_avail * 0.22_f32).clamp(56.0_f32, 68.0_f32);
+    let mute_h = (h_avail * 0.25_f32).clamp(58.0_f32, 74.0_f32);
+    let assign_h = (h_avail - scenes_h - mute_h).max(115.0_f32);
 
     let scenes_rect = Rect::from_min_size(inner.min, Vec2::new(inner.width(), scenes_h));
     let assign_rect = Rect::from_min_size(
@@ -2019,6 +2046,7 @@ fn render_far_right_workflow_column(
 
     // 1. SCENES box
     draw_workflow_box(ui, scenes_rect, "SCENES", |ui, box_in| {
+        ui.spacing_mut().item_spacing.y = 1.5_f32;
         let half_w = ((box_in.width() - 3.0_f32) * 0.5_f32).max(20.0_f32);
         let third_w = ((box_in.width() - 6.0_f32) / 3.0_f32).max(16.0_f32);
         ui.horizontal(|ui| {
@@ -2028,7 +2056,7 @@ fn render_far_right_workflow_column(
                 "UNDO",
                 ui_state.scene_undo_snapshot.is_some(),
                 LedColor::Amber,
-                Vec2::new(half_w, 17.0_f32),
+                Vec2::new(half_w, 15.0_f32),
                 false,
             )
             .on_hover_text("Letzten Szenen-Recall rückgängig machen")
@@ -2044,7 +2072,7 @@ fn render_far_right_workflow_column(
                 "GO",
                 !scenes.is_empty(),
                 LedColor::Red,
-                Vec2::new(half_w, 17.0_f32),
+                Vec2::new(half_w, 15.0_f32),
                 false,
             )
             .on_hover_text("Ausgewählte Szene laden (mit Recall Safes)")
@@ -2062,7 +2090,7 @@ fn render_far_right_workflow_column(
         });
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0_f32;
-            if led_button(ui, "◀", false, LedColor::White, Vec2::new(third_w, 15.0_f32), false)
+            if led_button(ui, "◀", false, LedColor::White, Vec2::new(third_w, 14.0_f32), false)
                 .on_hover_text("Vorherige nicht übersprungene Szene")
                 .clicked()
                 && !scenes.is_empty()
@@ -2078,7 +2106,7 @@ fn render_far_right_workflow_column(
                 }
                 ui_state.tft.active_scene_idx = Some(next);
             }
-            if led_button(ui, "▶", false, LedColor::White, Vec2::new(third_w, 15.0_f32), false)
+            if led_button(ui, "▶", false, LedColor::White, Vec2::new(third_w, 14.0_f32), false)
                 .on_hover_text("Nächste nicht übersprungene Szene")
                 .clicked()
                 && !scenes.is_empty()
@@ -2099,7 +2127,7 @@ fn render_far_right_workflow_column(
                 "VIEW",
                 ui_state.tft.page == TftMainPage::Scenes,
                 LedColor::Amber,
-                Vec2::new(third_w, 15.0_f32),
+                Vec2::new(third_w, 14.0_f32),
                 false,
             )
             .on_hover_text("Scenes-Menü im TFT öffnen")
@@ -2133,7 +2161,7 @@ fn render_far_right_workflow_column(
                     lbl,
                     active_set == idx,
                     LedColor::Cyan,
-                    Vec2::new(q_w, 12.0_f32),
+                    Vec2::new(q_w, 14.0_f32),
                     false,
                 )
                 .clicked()
@@ -2143,10 +2171,10 @@ fn render_far_right_workflow_column(
             }
             if led_button(
                 ui,
-                "V",
+                "VIEW",
                 ui_state.tft.page == TftMainPage::Assign,
                 LedColor::Amber,
-                Vec2::new(q_w, 12.0_f32),
+                Vec2::new(q_w, 14.0_f32),
                 false,
             )
             .on_hover_text("Assign A/B/C Seite im TFT öffnen")
@@ -2156,20 +2184,31 @@ fn render_far_right_workflow_column(
             }
         });
 
-        let enc_w = ((box_in.width() - 6.0_f32) * 0.5_f32).max(18.0_f32);
+        let enc_w = ((box_in.width() - 3.0_f32) * 0.5_f32).max(44.0_f32);
+        let active_assign_tab = match active_set {
+            0 => AssignSubTab::SetA,
+            1 => AssignSubTab::SetB,
+            _ => AssignSubTab::SetC,
+        };
         for erow in 0..2 {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0_f32;
                 for ecol in 0..2 {
                     let e_idx = erow * 2 + ecol;
                     let target = console.assign.sets[active_set].encoders[e_idx];
-                    changed |= render_assign_encoder_mini(ui, console, target, e_idx, enc_w);
+                    let (enc_chg, open_cfg) =
+                        render_assign_encoder_mini(ui, console, target, e_idx, enc_w);
+                    changed |= enc_chg;
+                    if open_cfg {
+                        ui_state.tft.page = TftMainPage::Assign;
+                        ui_state.tft.assign_tab = active_assign_tab;
+                    }
                 }
             });
         }
 
         let half_w = ((box_in.width() - 3.0_f32) * 0.5_f32).max(20.0_f32);
-        let btn_h = ((box_in.height() - 62.0_f32) / 4.0_f32).clamp(11.0_f32, 16.0_f32);
+        let btn_h = ((ui.available_height() - 6.0_f32) / 4.0_f32).clamp(12.0_f32, 19.0_f32);
         let now = ui.input(|i| i.time);
         for row in 0..4 {
             ui.horizontal(|ui| {
@@ -2179,20 +2218,32 @@ fn render_far_right_workflow_column(
                     let target = console.assign.sets[active_set].buttons[idx];
                     let active = assign_button_is_active(target, console, ui_state, now, ui.ctx());
                     let led_col = match target {
-                        AssignButtonTarget::TapTempo | AssignButtonTarget::ToggleGeqOnFaders => LedColor::Green,
-                        AssignButtonTarget::ClearSolo | AssignButtonTarget::ToggleOsc | AssignButtonTarget::MuteGroup(_) => LedColor::Red,
+                        AssignButtonTarget::TapTempo
+                        | AssignButtonTarget::ToggleGeqOnFaders
+                        | AssignButtonTarget::SelectStrip(_) => LedColor::Green,
+                        AssignButtonTarget::ClearSolo
+                        | AssignButtonTarget::ToggleOsc
+                        | AssignButtonTarget::MuteGroup(_)
+                        | AssignButtonTarget::MuteStrip(_) => LedColor::Red,
                         AssignButtonTarget::JumpToPage(_) => LedColor::Cyan,
                         _ => LedColor::Amber,
                     };
-                    let mut tip = format!("{} [Set {} B{}]: {}", target.short_label(), ["A", "B", "C"][active_set], idx + 1, target.label());
+                    let mut tip = format!(
+                        "{} [Set {} B{}]: {}\nRechtsklick = im TFT konfigurieren",
+                        target.short_label(),
+                        ["A", "B", "C"][active_set],
+                        idx + 1,
+                        target.label()
+                    );
                     if target == AssignButtonTarget::TapTempo {
                         if let Some(bpm) = ui_state.last_tap_bpm {
                             tip.push_str(&format!("\nAktuell: {bpm:.1} BPM"));
                         }
                     }
+                    let short = target.short_label();
                     let resp = led_button(
                         ui,
-                        target.short_label(),
+                        &short,
                         active,
                         led_col,
                         Vec2::new(half_w, btn_h),
@@ -2202,6 +2253,10 @@ fn render_far_right_workflow_column(
                     if resp.clicked() {
                         changed |= execute_assign_target(target, console, ui_state, scenes, now);
                     }
+                    if resp.secondary_clicked() {
+                        ui_state.tft.page = TftMainPage::Assign;
+                        ui_state.tft.assign_tab = active_assign_tab;
+                    }
                 }
             });
         }
@@ -2210,7 +2265,7 @@ fn render_far_right_workflow_column(
     // 3. MUTE GROUPS box (2x3 grid of 6 glowing coral-red buttons 1..6)
     draw_workflow_box(ui, mute_rect, "MUTE GROUPS", |ui, box_in| {
         let half_w = ((box_in.width() - 3.0_f32) * 0.5_f32).max(20.0_f32);
-        let btn_h = ((box_in.height() - 22.0_f32) / 3.0_f32).clamp(14.0_f32, 22.0_f32);
+        let btn_h = ((ui.available_height() - 4.0_f32) / 3.0_f32).clamp(13.0_f32, 20.0_f32);
         for row in 0..3 {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0_f32;
@@ -2274,15 +2329,31 @@ fn render_assign_encoder_mini(
     target: AssignEncoderTarget,
     _e_idx: usize,
     width: f32,
-) -> bool {
+) -> (bool, bool) {
     let lbl = target.short_label();
     let accent = Color32::from_rgb(80, 185, 250);
-    match target {
+    let resp_opt = match target {
         AssignEncoderTarget::None => {
-            ui.allocate_exact_size(Vec2::new(width, 13.0_f32), egui::Sense::hover());
-            false
+            let (rect, resp) =
+                ui.allocate_exact_size(Vec2::new(width.max(36.0_f32), 16.0_f32), egui::Sense::click());
+            let p = ui.painter();
+            p.rect_filled(rect, 3.0_f32, Color32::from_rgb(16, 20, 28));
+            p.rect_stroke(
+                rect,
+                3.0_f32,
+                Stroke::new(0.8_f32, Color32::from_rgb(42, 48, 60)),
+                StrokeKind::Inside,
+            );
+            p.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "---",
+                egui::FontId::monospace(8.0_f32),
+                Color32::from_rgb(100, 110, 126),
+            );
+            Some(resp.on_hover_text("Nicht belegt — Rechtsklick zum Konfigurieren"))
         }
-        AssignEncoderTarget::MonitorLevel => x32_compact_bar(
+        AssignEncoderTarget::MonitorLevel => Some(x32_compact_bar(
             ui,
             &lbl,
             &mut console.monitor.monitor_level,
@@ -2293,9 +2364,8 @@ fn render_assign_encoder_mini(
             accent,
             false,
             width,
-        )
-        .changed(),
-        AssignEncoderTarget::OscLevel => x32_compact_bar(
+        )),
+        AssignEncoderTarget::OscLevel => Some(x32_compact_bar(
             ui,
             &lbl,
             &mut console.monitor.osc_level_db,
@@ -2306,22 +2376,32 @@ fn render_assign_encoder_mini(
             Color32::from_rgb(245, 135, 55),
             false,
             width,
-        )
-        .changed(),
-        AssignEncoderTarget::BusMasterFader(b) if b < 16 => x32_compact_bar(
+        )),
+        AssignEncoderTarget::ChannelFader(c) if c < 32 => Some(x32_compact_bar(
             ui,
             &lbl,
-            &mut console.mix_buses[b].fader,
+            &mut console.channels[c].fader,
             0.0_f32,
             1.0_f32,
             0.75_f32,
-            "",
-            Color32::from_rgb(245, 195, 55),
+            "dB_fader",
+            Color32::from_rgb(245, 165, 55),
             false,
             width,
-        )
-        .changed(),
-        AssignEncoderTarget::ChannelPan(c) if c < 32 => x32_compact_bar(
+        )),
+        AssignEncoderTarget::ChannelGain(c) if c < 32 => Some(x32_compact_bar(
+            ui,
+            &lbl,
+            &mut console.channels[c].preamp.gain_db,
+            -12.0_f32,
+            60.0_f32,
+            0.0_f32,
+            "dB",
+            Color32::from_rgb(245, 118, 38),
+            false,
+            width,
+        )),
+        AssignEncoderTarget::ChannelPan(c) if c < 32 => Some(x32_compact_bar(
             ui,
             &lbl,
             &mut console.channels[c].pan,
@@ -2332,9 +2412,8 @@ fn render_assign_encoder_mini(
             accent,
             true,
             width,
-        )
-        .changed(),
-        AssignEncoderTarget::ChannelSend(c, b) if c < 32 && b < 16 => x32_compact_bar(
+        )),
+        AssignEncoderTarget::ChannelSend(c, b) if c < 32 && b < 16 => Some(x32_compact_bar(
             ui,
             &lbl,
             &mut console.channels[c].sends[b].level,
@@ -2345,40 +2424,127 @@ fn render_assign_encoder_mini(
             Color32::from_rgb(205, 120, 225),
             false,
             width,
-        )
-        .changed(),
+        )),
+        AssignEncoderTarget::BusMasterFader(b) if b < 16 => Some(x32_compact_bar(
+            ui,
+            &lbl,
+            &mut console.mix_buses[b].fader,
+            0.0_f32,
+            1.0_f32,
+            0.75_f32,
+            "dB_fader",
+            Color32::from_rgb(245, 195, 55),
+            false,
+            width,
+        )),
+        AssignEncoderTarget::MatrixFader(m) if m < 6 => Some(x32_compact_bar(
+            ui,
+            &lbl,
+            &mut console.matrices[m].fader,
+            0.0_f32,
+            1.0_f32,
+            0.75_f32,
+            "dB_fader",
+            Color32::from_rgb(95, 210, 175),
+            false,
+            width,
+        )),
+        AssignEncoderTarget::DcaFader(d) if d < 8 => Some(x32_compact_bar(
+            ui,
+            &lbl,
+            &mut console.dcas[d].fader,
+            0.0_f32,
+            1.0_f32,
+            0.75_f32,
+            "dB_fader",
+            Color32::from_rgb(235, 155, 75),
+            false,
+            width,
+        )),
+        AssignEncoderTarget::MainLrFader => Some(x32_compact_bar(
+            ui,
+            &lbl,
+            &mut console.main_bus.lr_fader,
+            0.0_f32,
+            1.0_f32,
+            0.75_f32,
+            "dB_fader",
+            Color32::from_rgb(245, 95, 75),
+            false,
+            width,
+        )),
+        AssignEncoderTarget::MainMcFader => Some(x32_compact_bar(
+            ui,
+            &lbl,
+            &mut console.main_bus.mc_fader,
+            0.0_f32,
+            1.0_f32,
+            0.75_f32,
+            "dB_fader",
+            Color32::from_rgb(245, 130, 85),
+            false,
+            width,
+        )),
         AssignEncoderTarget::FxParam { slot, param_idx } if slot < 8 => {
-            if param_idx == 0 {
-                x32_compact_bar(
+            let fx = &mut console.fx_rack.slots[slot];
+            let col = Color32::from_rgb(195, 125, 240);
+            match param_idx {
+                0 => Some(x32_compact_bar(
                     ui,
                     &lbl,
-                    &mut console.fx_rack.slots[slot].rev_decay_s,
+                    &mut fx.rev_decay_s,
                     0.2_f32,
                     8.0_f32,
                     2.0_f32,
                     "",
-                    Color32::from_rgb(195, 125, 240),
+                    col,
                     false,
                     width,
-                )
-                .changed()
-            } else {
-                x32_compact_bar(
+                )),
+                1 => Some(x32_compact_bar(
                     ui,
                     &lbl,
-                    &mut console.fx_rack.slots[slot].fx_mix,
+                    &mut fx.fx_mix,
                     0.0_f32,
-                    100.0_f32,
-                    100.0_f32,
-                    "",
-                    Color32::from_rgb(195, 125, 240),
+                    1.0_f32,
+                    1.0_f32,
+                    "%",
+                    col,
                     false,
                     width,
-                )
-                .changed()
+                )),
+                2 => Some(x32_compact_bar(
+                    ui,
+                    &lbl,
+                    &mut fx.rev_size,
+                    0.3_f32,
+                    1.3_f32,
+                    0.7_f32,
+                    "",
+                    col,
+                    false,
+                    width,
+                )),
+                _ => Some(x32_compact_bar(
+                    ui,
+                    &lbl,
+                    &mut fx.dyn_output_db,
+                    -12.0_f32,
+                    12.0_f32,
+                    0.0_f32,
+                    "dB",
+                    col,
+                    false,
+                    width,
+                )),
             }
         }
-        _ => false,
+        _ => None,
+    };
+    if let Some(resp) = resp_opt {
+        (resp.changed(), resp.secondary_clicked())
+    } else {
+        (false, false)
     }
 }
 
@@ -2408,8 +2574,29 @@ fn assign_button_is_active(
         AssignButtonTarget::ClearSolo => console.any_solo_active(),
         AssignButtonTarget::MuteGroup(g) if g < 6 => console.mute_groups[g].active,
         AssignButtonTarget::FxBypass(s) if s < 8 => !console.fx_rack.slots[s].fx_active,
-        AssignButtonTarget::MuteStrip(SelectedStrip::MainLr) => console.main_bus.lr_mute,
-        AssignButtonTarget::MuteStrip(SelectedStrip::Input(i)) if i < 32 => console.channels[i].mute,
+        AssignButtonTarget::SelectStrip(s) => console.selected == s,
+        AssignButtonTarget::MuteStrip(s) => match s {
+            SelectedStrip::Input(i) if i < 32 => console.channels[i].mute,
+            SelectedStrip::Aux(i) if i < 8 => console.aux_channels[i].mute,
+            SelectedStrip::FxReturn(i) if i < 4 => console.fx_returns[i].mute,
+            SelectedStrip::MixBus(i) if i < 16 => console.mix_buses[i].mute,
+            SelectedStrip::Matrix(i) if i < 6 => console.matrices[i].mute,
+            SelectedStrip::Dca(i) if i < 8 => console.dcas[i].mute,
+            SelectedStrip::MainLr => console.main_bus.lr_mute,
+            SelectedStrip::MainMc => console.main_bus.mc_mute,
+            _ => false,
+        },
+        AssignButtonTarget::SoloStrip(s) => match s {
+            SelectedStrip::Input(i) if i < 32 => console.channels[i].solo,
+            SelectedStrip::Aux(i) if i < 8 => console.aux_channels[i].solo,
+            SelectedStrip::FxReturn(i) if i < 4 => console.fx_returns[i].solo,
+            SelectedStrip::MixBus(i) if i < 16 => console.mix_buses[i].solo,
+            SelectedStrip::Matrix(i) if i < 6 => console.matrices[i].solo,
+            SelectedStrip::Dca(i) if i < 8 => console.dcas[i].solo,
+            SelectedStrip::MainLr => console.main_bus.lr_solo,
+            SelectedStrip::MainMc => console.main_bus.mc_solo,
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -2497,14 +2684,80 @@ fn execute_assign_target(
             console.fx_rack.slots[s].fx_active = !console.fx_rack.slots[s].fx_active;
             true
         }
-        AssignButtonTarget::MuteStrip(SelectedStrip::MainLr) => {
-            console.main_bus.lr_mute = !console.main_bus.lr_mute;
+        AssignButtonTarget::SelectStrip(s) => {
+            console.select_strip(s);
             true
         }
-        AssignButtonTarget::MuteStrip(SelectedStrip::Input(i)) if i < 32 => {
-            console.channels[i].mute = !console.channels[i].mute;
-            true
-        }
+        AssignButtonTarget::MuteStrip(s) => match s {
+            SelectedStrip::Input(i) if i < 32 => {
+                console.channels[i].mute = !console.channels[i].mute;
+                true
+            }
+            SelectedStrip::Aux(i) if i < 8 => {
+                console.aux_channels[i].mute = !console.aux_channels[i].mute;
+                true
+            }
+            SelectedStrip::FxReturn(i) if i < 4 => {
+                console.fx_returns[i].mute = !console.fx_returns[i].mute;
+                true
+            }
+            SelectedStrip::MixBus(i) if i < 16 => {
+                console.mix_buses[i].mute = !console.mix_buses[i].mute;
+                true
+            }
+            SelectedStrip::Matrix(i) if i < 6 => {
+                console.matrices[i].mute = !console.matrices[i].mute;
+                true
+            }
+            SelectedStrip::Dca(i) if i < 8 => {
+                console.dcas[i].mute = !console.dcas[i].mute;
+                true
+            }
+            SelectedStrip::MainLr => {
+                console.main_bus.lr_mute = !console.main_bus.lr_mute;
+                true
+            }
+            SelectedStrip::MainMc => {
+                console.main_bus.mc_mute = !console.main_bus.mc_mute;
+                true
+            }
+            _ => false,
+        },
+        AssignButtonTarget::SoloStrip(s) => match s {
+            SelectedStrip::Input(i) if i < 32 => {
+                console.channels[i].solo = !console.channels[i].solo;
+                true
+            }
+            SelectedStrip::Aux(i) if i < 8 => {
+                console.aux_channels[i].solo = !console.aux_channels[i].solo;
+                true
+            }
+            SelectedStrip::FxReturn(i) if i < 4 => {
+                console.fx_returns[i].solo = !console.fx_returns[i].solo;
+                true
+            }
+            SelectedStrip::MixBus(i) if i < 16 => {
+                console.mix_buses[i].solo = !console.mix_buses[i].solo;
+                true
+            }
+            SelectedStrip::Matrix(i) if i < 6 => {
+                console.matrices[i].solo = !console.matrices[i].solo;
+                true
+            }
+            SelectedStrip::Dca(i) if i < 8 => {
+                console.dcas[i].solo = !console.dcas[i].solo;
+                true
+            }
+            SelectedStrip::MainLr => {
+                console.main_bus.lr_solo = !console.main_bus.lr_solo;
+                true
+            }
+            SelectedStrip::MainMc => {
+                console.main_bus.mc_solo = !console.main_bus.mc_solo;
+                true
+            }
+            _ => false,
+        },
         AssignButtonTarget::JumpToPage(p) => {
             if let Some((page, _)) = TftMainPage::ALL.get(p as usize) {
                 ui_state.tft.page = *page;

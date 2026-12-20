@@ -7,9 +7,15 @@ use crate::SelectedStrip;
 pub enum AssignEncoderTarget {
     #[default]
     None,
+    ChannelFader(usize),
+    ChannelGain(usize),
     ChannelPan(usize),
     ChannelSend(usize, usize),
     BusMasterFader(usize),
+    MatrixFader(usize),
+    DcaFader(usize),
+    MainLrFader,
+    MainMcFader,
     FxParam { slot: usize, param_idx: usize },
     MonitorLevel,
     OscLevel,
@@ -19,10 +25,24 @@ impl AssignEncoderTarget {
     pub fn label(self) -> String {
         match self {
             Self::None => "Unassigned".to_string(),
+            Self::ChannelFader(c) => format!("Ch {:02} Fdr", c + 1),
+            Self::ChannelGain(c) => format!("Ch {:02} Gain", c + 1),
             Self::ChannelPan(c) => format!("Ch {:02} Pan", c + 1),
             Self::ChannelSend(c, b) => format!("Ch{:02}->B{:02}", c + 1, b + 1),
             Self::BusMasterFader(b) => format!("Bus {:02} Fdr", b + 1),
-            Self::FxParam { slot, param_idx } => format!("FX{} P{}", slot + 1, param_idx + 1),
+            Self::MatrixFader(m) => format!("Mtx {} Fdr", m + 1),
+            Self::DcaFader(d) => format!("DCA {} Fdr", d + 1),
+            Self::MainLrFader => "Main LR Fdr".to_string(),
+            Self::MainMcFader => "Main M/C Fdr".to_string(),
+            Self::FxParam { slot, param_idx } => {
+                let p_name = match param_idx {
+                    0 => "Decay/Time",
+                    1 => "Mix",
+                    2 => "Size/FB",
+                    _ => "Out/Level",
+                };
+                format!("FX{} P{} ({p_name})", slot + 1, param_idx + 1)
+            }
             Self::MonitorLevel => "Mon Level".to_string(),
             Self::OscLevel => "Osc Level".to_string(),
         }
@@ -31,31 +51,45 @@ impl AssignEncoderTarget {
     pub fn short_label(self) -> String {
         match self {
             Self::None => "---".to_string(),
-            Self::ChannelPan(c) => format!("P C{:02}", c + 1),
+            Self::ChannelFader(c) => format!("C{:02}", c + 1),
+            Self::ChannelGain(c) => format!("G{:02}", c + 1),
+            Self::ChannelPan(c) => format!("P{:02}", c + 1),
             Self::ChannelSend(c, b) => format!("C{}B{}", c + 1, b + 1),
             Self::BusMasterFader(b) => format!("B{:02}", b + 1),
+            Self::MatrixFader(m) => format!("MX{}", m + 1),
+            Self::DcaFader(d) => format!("D{}", d + 1),
+            Self::MainLrFader => "LR".to_string(),
+            Self::MainMcFader => "M/C".to_string(),
             Self::FxParam { slot, param_idx } => format!("F{}P{}", slot + 1, param_idx + 1),
             Self::MonitorLevel => "MON".to_string(),
             Self::OscLevel => "OSC".to_string(),
         }
     }
+}
 
-    pub fn common_options() -> Vec<Self> {
-        let mut v = vec![Self::None, Self::MonitorLevel, Self::OscLevel];
-        for b in 0..8 {
-            v.push(Self::BusMasterFader(b));
-        }
-        for c in 0..8 {
-            v.push(Self::ChannelPan(c));
-        }
-        for c in 0..4 {
-            v.push(Self::ChannelSend(c, 12)); // Send to FX1
-        }
-        for slot in 0..4 {
-            v.push(Self::FxParam { slot, param_idx: 0 });
-            v.push(Self::FxParam { slot, param_idx: 1 });
-        }
-        v
+fn format_strip_short(s: SelectedStrip) -> String {
+    match s {
+        SelectedStrip::Input(i) => format!("C{:02}", i + 1),
+        SelectedStrip::Aux(i) => format!("A{}", i + 1),
+        SelectedStrip::FxReturn(i) => format!("FX{}", i + 1),
+        SelectedStrip::MixBus(i) => format!("B{:02}", i + 1),
+        SelectedStrip::Matrix(i) => format!("X{}", i + 1),
+        SelectedStrip::Dca(i) => format!("D{}", i + 1),
+        SelectedStrip::MainLr => "LR".to_string(),
+        SelectedStrip::MainMc => "MC".to_string(),
+    }
+}
+
+fn format_strip_long(s: SelectedStrip) -> String {
+    match s {
+        SelectedStrip::Input(i) => format!("Ch {:02}", i + 1),
+        SelectedStrip::Aux(i) => format!("Aux {}", i + 1),
+        SelectedStrip::FxReturn(i) => format!("FX{} Rtn", i + 1),
+        SelectedStrip::MixBus(i) => format!("Bus {:02}", i + 1),
+        SelectedStrip::Matrix(i) => format!("Matrix {}", i + 1),
+        SelectedStrip::Dca(i) => format!("DCA {}", i + 1),
+        SelectedStrip::MainLr => "Main LR".to_string(),
+        SelectedStrip::MainMc => "Main M/C".to_string(),
     }
 }
 
@@ -66,6 +100,8 @@ pub enum AssignButtonTarget {
     None,
     JumpToPage(u8),
     MuteStrip(SelectedStrip),
+    SoloStrip(SelectedStrip),
+    SelectStrip(SelectedStrip),
     MuteGroup(usize),
     TapTempo,
     FxBypass(usize),
@@ -84,49 +120,51 @@ pub enum AssignButtonTarget {
 }
 
 impl AssignButtonTarget {
-    pub fn short_label(self) -> &'static str {
+    pub fn short_label(self) -> String {
         match self {
-            Self::None => "---",
-            Self::JumpToPage(0) => "HOME",
-            Self::JumpToPage(1) => "MTR",
-            Self::JumpToPage(2) => "RTG",
-            Self::JumpToPage(3) => "SET",
-            Self::JumpToPage(4) => "LIB",
-            Self::JumpToPage(5) => "FX",
-            Self::JumpToPage(6) => "MGRP",
-            Self::JumpToPage(7) => "SCN",
-            Self::JumpToPage(8) => "MON",
-            Self::JumpToPage(9) => "ASGN",
-            Self::JumpToPage(10) => "USB",
-            Self::JumpToPage(_) => "PAGE",
-            Self::MuteStrip(_) => "MUTE",
-            Self::MuteGroup(0) => "MG1",
-            Self::MuteGroup(1) => "MG2",
-            Self::MuteGroup(2) => "MG3",
-            Self::MuteGroup(3) => "MG4",
-            Self::MuteGroup(4) => "MG5",
-            Self::MuteGroup(_) => "MG6",
-            Self::TapTempo => "TAP",
-            Self::FxBypass(0) => "FX1",
-            Self::FxBypass(1) => "FX2",
-            Self::FxBypass(2) => "FX3",
-            Self::FxBypass(3) => "FX4",
-            Self::FxBypass(4) => "FX5",
-            Self::FxBypass(5) => "FX6",
-            Self::FxBypass(6) => "FX7",
-            Self::FxBypass(_) => "FX8",
-            Self::MonitorDim => "DIM",
-            Self::MonitorMono => "MONO",
-            Self::ToggleOsc => "OSC",
-            Self::TalkbackA => "TB A",
-            Self::TalkbackB => "TB B",
-            Self::ToggleSof => "SOF",
-            Self::ToggleGeqOnFaders => "GEQ",
-            Self::ClearSolo => "CLR",
-            Self::CycleRta => "RTA",
-            Self::ScenePrev => "PREV",
-            Self::SceneNext => "NEXT",
-            Self::SceneGo => "GO",
+            Self::None => "---".to_string(),
+            Self::JumpToPage(0) => "HOME".to_string(),
+            Self::JumpToPage(1) => "MTR".to_string(),
+            Self::JumpToPage(2) => "RTG".to_string(),
+            Self::JumpToPage(3) => "SET".to_string(),
+            Self::JumpToPage(4) => "LIB".to_string(),
+            Self::JumpToPage(5) => "FX".to_string(),
+            Self::JumpToPage(6) => "MGRP".to_string(),
+            Self::JumpToPage(7) => "SCN".to_string(),
+            Self::JumpToPage(8) => "MON".to_string(),
+            Self::JumpToPage(9) => "ASGN".to_string(),
+            Self::JumpToPage(10) => "USB".to_string(),
+            Self::JumpToPage(_) => "PAGE".to_string(),
+            Self::MuteStrip(s) => format!("M {}", format_strip_short(s)),
+            Self::SoloStrip(s) => format!("S {}", format_strip_short(s)),
+            Self::SelectStrip(s) => format!("SL{}", format_strip_short(s)),
+            Self::MuteGroup(0) => "MG1".to_string(),
+            Self::MuteGroup(1) => "MG2".to_string(),
+            Self::MuteGroup(2) => "MG3".to_string(),
+            Self::MuteGroup(3) => "MG4".to_string(),
+            Self::MuteGroup(4) => "MG5".to_string(),
+            Self::MuteGroup(_) => "MG6".to_string(),
+            Self::TapTempo => "TAP".to_string(),
+            Self::FxBypass(0) => "FX1".to_string(),
+            Self::FxBypass(1) => "FX2".to_string(),
+            Self::FxBypass(2) => "FX3".to_string(),
+            Self::FxBypass(3) => "FX4".to_string(),
+            Self::FxBypass(4) => "FX5".to_string(),
+            Self::FxBypass(5) => "FX6".to_string(),
+            Self::FxBypass(6) => "FX7".to_string(),
+            Self::FxBypass(_) => "FX8".to_string(),
+            Self::MonitorDim => "DIM".to_string(),
+            Self::MonitorMono => "MONO".to_string(),
+            Self::ToggleOsc => "OSC".to_string(),
+            Self::TalkbackA => "TB A".to_string(),
+            Self::TalkbackB => "TB B".to_string(),
+            Self::ToggleSof => "SOF".to_string(),
+            Self::ToggleGeqOnFaders => "GEQ".to_string(),
+            Self::ClearSolo => "CLR".to_string(),
+            Self::CycleRta => "RTA".to_string(),
+            Self::ScenePrev => "PREV".to_string(),
+            Self::SceneNext => "NEXT".to_string(),
+            Self::SceneGo => "GO".to_string(),
         }
     }
 
@@ -134,7 +172,9 @@ impl AssignButtonTarget {
         match self {
             Self::None => "Unassigned".to_string(),
             Self::JumpToPage(_p) => format!("Jump Page: {}", Self::short_label(self)),
-            Self::MuteStrip(s) => format!("Mute {s:?}"),
+            Self::MuteStrip(s) => format!("Mute {}", format_strip_long(s)),
+            Self::SoloStrip(s) => format!("Solo {}", format_strip_long(s)),
+            Self::SelectStrip(s) => format!("Select {}", format_strip_long(s)),
             Self::MuteGroup(g) => format!("Mute Group {}", g + 1),
             Self::TapTempo => "Tap Tempo".to_string(),
             Self::FxBypass(s) => format!("FX {} Active/Bypass", s + 1),
@@ -151,42 +191,6 @@ impl AssignButtonTarget {
             Self::SceneNext => "Scene Next".to_string(),
             Self::SceneGo => "Scene Go".to_string(),
         }
-    }
-
-    pub fn common_options() -> Vec<Self> {
-        vec![
-            Self::None,
-            Self::TapTempo,
-            Self::MonitorMono,
-            Self::MonitorDim,
-            Self::CycleRta,
-            Self::ToggleOsc,
-            Self::TalkbackA,
-            Self::TalkbackB,
-            Self::ToggleSof,
-            Self::ToggleGeqOnFaders,
-            Self::ClearSolo,
-            Self::ScenePrev,
-            Self::SceneNext,
-            Self::SceneGo,
-            Self::JumpToPage(0),
-            Self::JumpToPage(1),
-            Self::JumpToPage(2),
-            Self::JumpToPage(5),
-            Self::JumpToPage(8),
-            Self::JumpToPage(10),
-            Self::FxBypass(0),
-            Self::FxBypass(1),
-            Self::FxBypass(2),
-            Self::FxBypass(3),
-            Self::MuteGroup(0),
-            Self::MuteGroup(1),
-            Self::MuteGroup(2),
-            Self::MuteGroup(3),
-            Self::MuteGroup(4),
-            Self::MuteGroup(5),
-            Self::MuteStrip(SelectedStrip::MainLr),
-        ]
     }
 }
 

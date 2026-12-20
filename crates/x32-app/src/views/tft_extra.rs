@@ -1,8 +1,9 @@
 use egui::{Color32, ComboBox, Pos2, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
 use x32_audio::UsbRecorder;
 use x32_core::{
-    AssignButtonTarget, AssignEncoderTarget, ConsoleState, MonitorSource, OscillatorType,
-    OutputSource, ScribbleColor, ScribbleIcon, SoloMode, UsbRecSource,
+    AssignButtonTarget, AssignConfig, AssignEncoderTarget, ConsoleState, MonitorSource,
+    OscillatorType, OutputSource, ScribbleColor, ScribbleIcon, SelectedStrip, SoloMode,
+    UsbRecSource,
 };
 
 use crate::widgets::{led_button, level_meter_vertical, x32_compact_bar, LedColor};
@@ -401,11 +402,11 @@ pub fn render_monitor_page(
 pub fn render_assign_page(
     ui: &mut Ui,
     console: &mut ConsoleState,
-    tab: AssignSubTab,
+    tab: &mut AssignSubTab,
     avail_w: f32,
 ) -> bool {
     let mut changed = false;
-    match tab {
+    match *tab {
         AssignSubTab::Home => {
             changed |= section_box(ui, "ASSIGN SETS A / B / C ÜBERSICHT (MANUAL S. 62)", |ui| {
                 let mut chg = false;
@@ -424,19 +425,28 @@ pub fn render_assign_page(
                 ui.separator();
                 let col_w = ((avail_w - 30.0_f32) / 3.0_f32).max(110.0_f32);
                 ui.horizontal_top(|ui| {
-                    for (s_idx, lbl) in [(0, "SET A"), (1, "SET B"), (2, "SET C")] {
+                    for (s_idx, lbl, edit_tab) in [
+                        (0, "SET A", AssignSubTab::SetA),
+                        (1, "SET B", AssignSubTab::SetB),
+                        (2, "SET C", AssignSubTab::SetC),
+                    ] {
                         ui.vertical(|ui| {
                             ui.set_width(col_w);
-                            ui.label(
-                                RichText::new(lbl)
-                                    .strong()
-                                    .size(9.5_f32)
-                                    .color(if console.assign.active_set == s_idx {
-                                        Color32::from_rgb(245, 195, 55)
-                                    } else {
-                                        Color32::from_rgb(160, 185, 210)
-                                    }),
-                            );
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(lbl)
+                                        .strong()
+                                        .size(9.5_f32)
+                                        .color(if console.assign.active_set == s_idx {
+                                            Color32::from_rgb(245, 195, 55)
+                                        } else {
+                                            Color32::from_rgb(160, 185, 210)
+                                        }),
+                                );
+                                if ui.small_button("Bearbeiten").clicked() {
+                                    *tab = edit_tab;
+                                }
+                            });
                             for (e_i, enc) in console.assign.sets[s_idx].encoders.iter().enumerate() {
                                 ui.label(
                                     RichText::new(format!("E{}: {}", e_i + 1, enc.label()))
@@ -460,74 +470,537 @@ pub fn render_assign_page(
             });
         }
         AssignSubTab::SetA | AssignSubTab::SetB | AssignSubTab::SetC => {
-            let s_idx = match tab {
+            let s_idx = match *tab {
                 AssignSubTab::SetA => 0,
                 AssignSubTab::SetB => 1,
                 _ => 2,
             };
-            let title = format!("ASSIGN SET {} KONFIGURIEREN", ["A", "B", "C"][s_idx]);
+            let title = format!("ASSIGN SET {} FREI KONFIGURIEREN", ["A", "B", "C"][s_idx]);
             changed |= section_box(ui, &title, |ui| {
                 let mut chg = false;
-                let enc_opts = AssignEncoderTarget::common_options();
-                let btn_opts = AssignButtonTarget::common_options();
-                ui.label(RichText::new("4 Drehgeber (Encoders):").size(9.0_f32).strong());
-                ui.horizontal_wrapped(|ui| {
-                    for e_i in 0..4 {
-                        let cur = console.assign.sets[s_idx].encoders[e_i];
-                        ComboBox::from_id_salt(("asgn_enc", s_idx, e_i))
-                            .width(108.0_f32)
-                            .selected_text(format!("E{}: {}", e_i + 1, cur.short_label()))
-                            .show_ui(ui, |ui| {
-                                for opt in &enc_opts {
-                                    if ui
-                                        .selectable_value(
-                                            &mut console.assign.sets[s_idx].encoders[e_i],
-                                            *opt,
-                                            opt.label(),
-                                        )
-                                        .changed()
-                                    {
-                                        chg = true;
-                                    }
-                                }
-                            });
+                ui.horizontal(|ui| {
+                    if console.assign.active_set != s_idx {
+                        if ui.small_button("Set aktivieren").clicked() {
+                            console.assign.active_set = s_idx;
+                            chg = true;
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new("Aktiv auf Konsole")
+                                .size(8.5_f32)
+                                .color(Color32::from_rgb(90, 225, 130)),
+                        );
+                    }
+                    if ui
+                        .small_button("Reset Set")
+                        .on_hover_text("Dieses Set auf Werkseinstellung zurücksetzen")
+                        .clicked()
+                    {
+                        console.assign.sets[s_idx] = AssignConfig::default().sets[s_idx].clone();
+                        chg = true;
                     }
                 });
-                ui.add_space(4.0_f32);
-                ui.label(RichText::new("8 Taster (Buttons 1–8):").size(9.0_f32).strong());
-                egui::Grid::new(("asgn_btn_grid", s_idx))
-                    .num_columns(2)
-                    .spacing([12.0_f32, 3.0_f32])
-                    .show(ui, |ui| {
-                        for b_i in 0..8 {
-                            let cur = console.assign.sets[s_idx].buttons[b_i];
-                            ComboBox::from_id_salt(("asgn_btn", s_idx, b_i))
-                                .width(175.0_f32)
-                                .selected_text(format!("Btn {}: {}", b_i + 1, cur.label()))
-                                .show_ui(ui, |ui| {
-                                    for opt in &btn_opts {
-                                        if ui
-                                            .selectable_value(
-                                                &mut console.assign.sets[s_idx].buttons[b_i],
-                                                *opt,
-                                                opt.label(),
-                                            )
-                                            .changed()
-                                        {
-                                            chg = true;
-                                        }
-                                    }
-                                });
-                            if b_i % 2 == 1 {
-                                ui.end_row();
-                            }
-                        }
-                    });
+                ui.separator();
+
+                // 4 Encoders with category + dynamic sub-pickers
+                ui.label(RichText::new("4 Drehgeber (Encoders E1–E4):").size(9.0_f32).strong());
+                for e_i in 0..4 {
+                    let cur = console.assign.sets[s_idx].encoders[e_i];
+                    let (next, enc_chg) =
+                        render_assign_encoder_picker(ui, console, s_idx, e_i, cur);
+                    if enc_chg {
+                        console.assign.sets[s_idx].encoders[e_i] = next;
+                        chg = true;
+                    }
+                }
+
+                ui.add_space(5.0_f32);
+                // 8 Buttons with category + dynamic sub-pickers
+                ui.label(RichText::new("8 Taster (Buttons B1–B8):").size(9.0_f32).strong());
+                for b_i in 0..8 {
+                    let cur = console.assign.sets[s_idx].buttons[b_i];
+                    let (next, btn_chg) =
+                        render_assign_button_picker(ui, console, s_idx, b_i, cur);
+                    if btn_chg {
+                        console.assign.sets[s_idx].buttons[b_i] = next;
+                        chg = true;
+                    }
+                }
                 chg
             });
         }
     }
     changed
+}
+
+fn assign_strip_label(console: &ConsoleState, s: SelectedStrip) -> String {
+    match s {
+        SelectedStrip::Input(i) if i < 32 => {
+            format!("CH {:02} {}", i + 1, console.channels[i].scribble.name)
+        }
+        SelectedStrip::Aux(i) if i < 8 => {
+            format!("Aux {} {}", i + 1, console.aux_channels[i].scribble.name)
+        }
+        SelectedStrip::FxReturn(i) if i < 4 => {
+            format!("FX{}R {}", i + 1, console.fx_returns[i].scribble.name)
+        }
+        SelectedStrip::MixBus(i) if i < 16 => {
+            format!("Bus {:02} {}", i + 1, console.mix_buses[i].scribble.name)
+        }
+        SelectedStrip::Matrix(i) if i < 6 => {
+            format!("Mtx {} {}", i + 1, console.matrices[i].scribble.name)
+        }
+        SelectedStrip::Dca(i) if i < 8 => {
+            format!("DCA {} {}", i + 1, console.dcas[i].scribble.name)
+        }
+        SelectedStrip::MainLr => format!("Main LR {}", console.main_bus.lr_scribble.name),
+        SelectedStrip::MainMc => format!("Main M/C {}", console.main_bus.mc_scribble.name),
+        _ => format!("{s:?}"),
+    }
+}
+
+fn render_assign_encoder_picker(
+    ui: &mut Ui,
+    console: &ConsoleState,
+    s_idx: usize,
+    e_i: usize,
+    mut cur: AssignEncoderTarget,
+) -> (AssignEncoderTarget, bool) {
+    let mut chg = false;
+    let cat_idx = match cur {
+        AssignEncoderTarget::None => 0,
+        AssignEncoderTarget::ChannelFader(_) => 1,
+        AssignEncoderTarget::ChannelGain(_) => 2,
+        AssignEncoderTarget::ChannelPan(_) => 3,
+        AssignEncoderTarget::ChannelSend(_, _) => 4,
+        AssignEncoderTarget::BusMasterFader(_) => 5,
+        AssignEncoderTarget::MatrixFader(_) => 6,
+        AssignEncoderTarget::DcaFader(_) => 7,
+        AssignEncoderTarget::MainLrFader => 8,
+        AssignEncoderTarget::MainMcFader => 9,
+        AssignEncoderTarget::FxParam { .. } => 10,
+        AssignEncoderTarget::MonitorLevel => 11,
+        AssignEncoderTarget::OscLevel => 12,
+    };
+    const CAT_NAMES: [&str; 13] = [
+        "Aus",
+        "Channel Fader",
+        "Channel Gain",
+        "Channel Pan",
+        "Channel Send",
+        "Bus Fader",
+        "Matrix Fader",
+        "DCA Fader",
+        "Main LR Fader",
+        "Main M/C Fader",
+        "FX Parameter",
+        "Monitor Level",
+        "Osc Level",
+    ];
+    let mut new_cat = cat_idx;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0_f32;
+        ui.label(
+            RichText::new(format!("E{}", e_i + 1))
+                .monospace()
+                .strong()
+                .size(8.5_f32)
+                .color(Color32::from_rgb(130, 195, 250)),
+        );
+        ComboBox::from_id_salt(("asgn_ecat", s_idx, e_i))
+            .width(108.0_f32)
+            .selected_text(CAT_NAMES[cat_idx])
+            .show_ui(ui, |ui| {
+                for (i, name) in CAT_NAMES.iter().enumerate() {
+                    if ui.selectable_value(&mut new_cat, i, *name).changed() {
+                        chg = true;
+                    }
+                }
+            });
+        if new_cat != cat_idx {
+            cur = match new_cat {
+                0 => AssignEncoderTarget::None,
+                1 => AssignEncoderTarget::ChannelFader(0),
+                2 => AssignEncoderTarget::ChannelGain(0),
+                3 => AssignEncoderTarget::ChannelPan(0),
+                4 => AssignEncoderTarget::ChannelSend(0, 0),
+                5 => AssignEncoderTarget::BusMasterFader(0),
+                6 => AssignEncoderTarget::MatrixFader(0),
+                7 => AssignEncoderTarget::DcaFader(0),
+                8 => AssignEncoderTarget::MainLrFader,
+                9 => AssignEncoderTarget::MainMcFader,
+                10 => AssignEncoderTarget::FxParam { slot: 0, param_idx: 0 },
+                11 => AssignEncoderTarget::MonitorLevel,
+                _ => AssignEncoderTarget::OscLevel,
+            };
+            chg = true;
+        }
+
+        match &mut cur {
+            AssignEncoderTarget::ChannelFader(c)
+            | AssignEncoderTarget::ChannelGain(c)
+            | AssignEncoderTarget::ChannelPan(c) => {
+                let c_idx = (*c).min(31);
+                ComboBox::from_id_salt(("asgn_ech", s_idx, e_i))
+                    .width(118.0_f32)
+                    .selected_text(assign_strip_label(console, SelectedStrip::Input(c_idx)))
+                    .show_ui(ui, |ui| {
+                        for i in 0..32 {
+                            let lbl = assign_strip_label(console, SelectedStrip::Input(i));
+                            if ui.selectable_value(c, i, lbl).changed() {
+                                chg = true;
+                            }
+                        }
+                    });
+            }
+            AssignEncoderTarget::ChannelSend(c, b) => {
+                let c_idx = (*c).min(31);
+                let b_idx = (*b).min(15);
+                ComboBox::from_id_salt(("asgn_esch", s_idx, e_i))
+                    .width(106.0_f32)
+                    .selected_text(assign_strip_label(console, SelectedStrip::Input(c_idx)))
+                    .show_ui(ui, |ui| {
+                        for i in 0..32 {
+                            let lbl = assign_strip_label(console, SelectedStrip::Input(i));
+                            if ui.selectable_value(c, i, lbl).changed() {
+                                chg = true;
+                            }
+                        }
+                    });
+                ui.label("→");
+                ComboBox::from_id_salt(("asgn_esb", s_idx, e_i))
+                    .width(106.0_f32)
+                    .selected_text(assign_strip_label(console, SelectedStrip::MixBus(b_idx)))
+                    .show_ui(ui, |ui| {
+                        for i in 0..16 {
+                            let lbl = assign_strip_label(console, SelectedStrip::MixBus(i));
+                            if ui.selectable_value(b, i, lbl).changed() {
+                                chg = true;
+                            }
+                        }
+                    });
+            }
+            AssignEncoderTarget::BusMasterFader(b) => {
+                let b_idx = (*b).min(15);
+                ComboBox::from_id_salt(("asgn_ebus", s_idx, e_i))
+                    .width(118.0_f32)
+                    .selected_text(assign_strip_label(console, SelectedStrip::MixBus(b_idx)))
+                    .show_ui(ui, |ui| {
+                        for i in 0..16 {
+                            let lbl = assign_strip_label(console, SelectedStrip::MixBus(i));
+                            if ui.selectable_value(b, i, lbl).changed() {
+                                chg = true;
+                            }
+                        }
+                    });
+            }
+            AssignEncoderTarget::MatrixFader(m) => {
+                let m_idx = (*m).min(5);
+                ComboBox::from_id_salt(("asgn_emtx", s_idx, e_i))
+                    .width(118.0_f32)
+                    .selected_text(assign_strip_label(console, SelectedStrip::Matrix(m_idx)))
+                    .show_ui(ui, |ui| {
+                        for i in 0..6 {
+                            let lbl = assign_strip_label(console, SelectedStrip::Matrix(i));
+                            if ui.selectable_value(m, i, lbl).changed() {
+                                chg = true;
+                            }
+                        }
+                    });
+            }
+            AssignEncoderTarget::DcaFader(d) => {
+                let d_idx = (*d).min(7);
+                ComboBox::from_id_salt(("asgn_edca", s_idx, e_i))
+                    .width(118.0_f32)
+                    .selected_text(assign_strip_label(console, SelectedStrip::Dca(d_idx)))
+                    .show_ui(ui, |ui| {
+                        for i in 0..8 {
+                            let lbl = assign_strip_label(console, SelectedStrip::Dca(i));
+                            if ui.selectable_value(d, i, lbl).changed() {
+                                chg = true;
+                            }
+                        }
+                    });
+            }
+            AssignEncoderTarget::FxParam { slot, param_idx } => {
+                let sl = (*slot).min(7);
+                let pi = (*param_idx).min(3);
+                const PARAMS: [&str; 4] = ["P1 Decay/Time", "P2 Mix", "P3 Size/FB", "P4 Out/Level"];
+                ComboBox::from_id_salt(("asgn_efxs", s_idx, e_i))
+                    .width(114.0_f32)
+                    .selected_text(format!("FX{} {}", sl + 1, console.fx_rack.slots[sl].fx_type.short_label()))
+                    .show_ui(ui, |ui| {
+                        for i in 0..8 {
+                            let lbl = format!("FX{} {}", i + 1, console.fx_rack.slots[i].fx_type.short_label());
+                            if ui.selectable_value(slot, i, lbl).changed() {
+                                chg = true;
+                            }
+                        }
+                    });
+                ComboBox::from_id_salt(("asgn_efxp", s_idx, e_i))
+                    .width(102.0_f32)
+                    .selected_text(PARAMS[pi])
+                    .show_ui(ui, |ui| {
+                        for (i, p_lbl) in PARAMS.iter().enumerate() {
+                            if ui.selectable_value(param_idx, i, *p_lbl).changed() {
+                                chg = true;
+                            }
+                        }
+                    });
+            }
+            AssignEncoderTarget::None
+            | AssignEncoderTarget::MainLrFader
+            | AssignEncoderTarget::MainMcFader
+            | AssignEncoderTarget::MonitorLevel
+            | AssignEncoderTarget::OscLevel => {}
+        }
+    });
+    (cur, chg)
+}
+
+fn render_assign_strip_selector(
+    ui: &mut Ui,
+    console: &ConsoleState,
+    id_prefix: (&str, usize, usize),
+    strip: &mut SelectedStrip,
+) -> bool {
+    let mut chg = false;
+    let kind_idx = match *strip {
+        SelectedStrip::Input(_) => 0,
+        SelectedStrip::Aux(_) => 1,
+        SelectedStrip::FxReturn(_) => 2,
+        SelectedStrip::MixBus(_) => 3,
+        SelectedStrip::Matrix(_) => 4,
+        SelectedStrip::Dca(_) => 5,
+        SelectedStrip::MainLr => 6,
+        SelectedStrip::MainMc => 7,
+    };
+    const KINDS: [&str; 8] = [
+        "Input Ch",
+        "Aux",
+        "FX Return",
+        "Mix Bus",
+        "Matrix",
+        "DCA",
+        "Main LR",
+        "Main M/C",
+    ];
+    let mut new_kind = kind_idx;
+    ComboBox::from_id_salt((id_prefix.0, "k", id_prefix.1, id_prefix.2))
+        .width(78.0_f32)
+        .selected_text(KINDS[kind_idx])
+        .show_ui(ui, |ui| {
+            for (i, name) in KINDS.iter().enumerate() {
+                if ui.selectable_value(&mut new_kind, i, *name).changed() {
+                    chg = true;
+                }
+            }
+        });
+    if new_kind != kind_idx {
+        *strip = match new_kind {
+            0 => SelectedStrip::Input(0),
+            1 => SelectedStrip::Aux(0),
+            2 => SelectedStrip::FxReturn(0),
+            3 => SelectedStrip::MixBus(0),
+            4 => SelectedStrip::Matrix(0),
+            5 => SelectedStrip::Dca(0),
+            6 => SelectedStrip::MainLr,
+            _ => SelectedStrip::MainMc,
+        };
+        chg = true;
+    }
+
+    let (count, make_fn): (usize, fn(usize) -> SelectedStrip) = match *strip {
+        SelectedStrip::Input(_) => (32, SelectedStrip::Input),
+        SelectedStrip::Aux(_) => (8, SelectedStrip::Aux),
+        SelectedStrip::FxReturn(_) => (4, SelectedStrip::FxReturn),
+        SelectedStrip::MixBus(_) => (16, SelectedStrip::MixBus),
+        SelectedStrip::Matrix(_) => (6, SelectedStrip::Matrix),
+        SelectedStrip::Dca(_) => (8, SelectedStrip::Dca),
+        SelectedStrip::MainLr | SelectedStrip::MainMc => (0, SelectedStrip::Input),
+    };
+    if count > 0 {
+        ComboBox::from_id_salt((id_prefix.0, "i", id_prefix.1, id_prefix.2))
+            .width(114.0_f32)
+            .selected_text(assign_strip_label(console, *strip))
+            .show_ui(ui, |ui| {
+                for i in 0..count {
+                    let cand = make_fn(i);
+                    let lbl = assign_strip_label(console, cand);
+                    if ui.selectable_value(strip, cand, lbl).changed() {
+                        chg = true;
+                    }
+                }
+            });
+    }
+    chg
+}
+
+fn render_assign_button_picker(
+    ui: &mut Ui,
+    console: &ConsoleState,
+    s_idx: usize,
+    b_i: usize,
+    mut cur: AssignButtonTarget,
+) -> (AssignButtonTarget, bool) {
+    let mut chg = false;
+    let cat_idx = match cur {
+        AssignButtonTarget::None => 0,
+        AssignButtonTarget::TapTempo
+        | AssignButtonTarget::MonitorDim
+        | AssignButtonTarget::MonitorMono
+        | AssignButtonTarget::ToggleOsc
+        | AssignButtonTarget::TalkbackA
+        | AssignButtonTarget::TalkbackB
+        | AssignButtonTarget::ToggleSof
+        | AssignButtonTarget::ToggleGeqOnFaders
+        | AssignButtonTarget::ClearSolo
+        | AssignButtonTarget::CycleRta
+        | AssignButtonTarget::ScenePrev
+        | AssignButtonTarget::SceneNext
+        | AssignButtonTarget::SceneGo => 1,
+        AssignButtonTarget::JumpToPage(_) => 2,
+        AssignButtonTarget::MuteStrip(_) => 3,
+        AssignButtonTarget::SoloStrip(_) => 4,
+        AssignButtonTarget::SelectStrip(_) => 5,
+        AssignButtonTarget::MuteGroup(_) => 6,
+        AssignButtonTarget::FxBypass(_) => 7,
+    };
+    const BCATS: [&str; 8] = [
+        "Aus",
+        "Aktion / Utility",
+        "Seite öffnen",
+        "Strip Mute",
+        "Strip Solo",
+        "Strip Select",
+        "Mute Group",
+        "FX Bypass",
+    ];
+    let mut new_cat = cat_idx;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0_f32;
+        ui.label(
+            RichText::new(format!("B{}", b_i + 1))
+                .monospace()
+                .strong()
+                .size(8.5_f32)
+                .color(Color32::from_rgb(245, 195, 75)),
+        );
+        ComboBox::from_id_salt(("asgn_bcat", s_idx, b_i))
+            .width(108.0_f32)
+            .selected_text(BCATS[cat_idx])
+            .show_ui(ui, |ui| {
+                for (i, name) in BCATS.iter().enumerate() {
+                    if ui.selectable_value(&mut new_cat, i, *name).changed() {
+                        chg = true;
+                    }
+                }
+            });
+        if new_cat != cat_idx {
+            cur = match new_cat {
+                0 => AssignButtonTarget::None,
+                1 => AssignButtonTarget::TapTempo,
+                2 => AssignButtonTarget::JumpToPage(0),
+                3 => AssignButtonTarget::MuteStrip(SelectedStrip::Input(0)),
+                4 => AssignButtonTarget::SoloStrip(SelectedStrip::Input(0)),
+                5 => AssignButtonTarget::SelectStrip(SelectedStrip::Input(0)),
+                6 => AssignButtonTarget::MuteGroup(0),
+                _ => AssignButtonTarget::FxBypass(0),
+            };
+            chg = true;
+        }
+
+        match &mut cur {
+            AssignButtonTarget::None => {}
+            AssignButtonTarget::JumpToPage(p) => {
+                const PAGES: [&str; 11] = [
+                    "0: HOME",
+                    "1: METERS",
+                    "2: ROUTING",
+                    "3: SETUP",
+                    "4: LIBRARY",
+                    "5: EFFECTS",
+                    "6: MUTE GRP",
+                    "7: SCENES",
+                    "8: MONITOR",
+                    "9: ASSIGN",
+                    "10: USB REC",
+                ];
+                let p_idx = (*p as usize).min(10);
+                ComboBox::from_id_salt(("asgn_bpg", s_idx, b_i))
+                    .width(114.0_f32)
+                    .selected_text(PAGES[p_idx])
+                    .show_ui(ui, |ui| {
+                        for (i, name) in PAGES.iter().enumerate() {
+                            if ui.selectable_value(p, i as u8, *name).changed() {
+                                chg = true;
+                            }
+                        }
+                    });
+            }
+            AssignButtonTarget::MuteStrip(s)
+            | AssignButtonTarget::SoloStrip(s)
+            | AssignButtonTarget::SelectStrip(s) => {
+                chg |= render_assign_strip_selector(ui, console, ("asgn_bstr", s_idx, b_i), s);
+            }
+            AssignButtonTarget::MuteGroup(g) => {
+                let gi = (*g).min(5);
+                ComboBox::from_id_salt(("asgn_bmg", s_idx, b_i))
+                    .width(114.0_f32)
+                    .selected_text(format!("Mute Group {}", gi + 1))
+                    .show_ui(ui, |ui| {
+                        for i in 0..6 {
+                            let lbl = format!("Mute Group {}", i + 1);
+                            if ui.selectable_value(g, i, lbl).changed() {
+                                chg = true;
+                            }
+                        }
+                    });
+            }
+            AssignButtonTarget::FxBypass(sl) => {
+                let si = (*sl).min(7);
+                ComboBox::from_id_salt(("asgn_bfx", s_idx, b_i))
+                    .width(126.0_f32)
+                    .selected_text(format!("FX{} {} Bypass", si + 1, console.fx_rack.slots[si].fx_type.short_label()))
+                    .show_ui(ui, |ui| {
+                        for i in 0..8 {
+                            let lbl = format!("FX{} {} Bypass", i + 1, console.fx_rack.slots[i].fx_type.short_label());
+                            if ui.selectable_value(sl, i, lbl).changed() {
+                                chg = true;
+                            }
+                        }
+                    });
+            }
+            action_target => {
+                const ACTIONS: [AssignButtonTarget; 13] = [
+                    AssignButtonTarget::TapTempo,
+                    AssignButtonTarget::MonitorDim,
+                    AssignButtonTarget::MonitorMono,
+                    AssignButtonTarget::ToggleOsc,
+                    AssignButtonTarget::TalkbackA,
+                    AssignButtonTarget::TalkbackB,
+                    AssignButtonTarget::ToggleSof,
+                    AssignButtonTarget::ToggleGeqOnFaders,
+                    AssignButtonTarget::ClearSolo,
+                    AssignButtonTarget::CycleRta,
+                    AssignButtonTarget::ScenePrev,
+                    AssignButtonTarget::SceneNext,
+                    AssignButtonTarget::SceneGo,
+                ];
+                ComboBox::from_id_salt(("asgn_bact", s_idx, b_i))
+                    .width(136.0_f32)
+                    .selected_text(action_target.label())
+                    .show_ui(ui, |ui| {
+                        for act in ACTIONS {
+                            if ui.selectable_value(action_target, act, act.label()).changed() {
+                                chg = true;
+                            }
+                        }
+                    });
+            }
+        }
+    });
+    (cur, chg)
 }
 
 pub fn render_recorder_page(
