@@ -43,12 +43,25 @@ impl CableKind {
     }
 }
 
-/// Unique physical jack identifier across Stage, X32 Compact Rear Panel, and PA/Monitoring.
+/// Resolved input source feeding a Local In or S16 Stagebox preamp jack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PatchInputSource {
+    StageStem(usize), // 0..32
+    LiveIn(usize),    // 0..2
+}
+
+/// Unique physical jack identifier across Stage, S16 Stagebox, X32 Compact Rear Panel, and PA/Monitoring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum JackId {
-    // Stage / Multitrack source outputs
+    // Stage / Multitrack / Live Audio source outputs
     StageStemOut(usize), // 0..32
+    LiveAudioIn(usize),  // 0..2 (hardware mic/interface input)
     MultitrackUsbOut,
+
+    // Virtual Behringer S16 Stagebox (connected via AES50 Cat5e)
+    S16In(usize),  // 0..16 (XLR Female)
+    S16Out(usize), // 0..8 (XLR Male)
+    S16Aes50A,     // AES50-A Cat5e port
 
     // X32 Compact Rear Panel Inputs
     X32LocalIn(usize), // 0..16 (XLR Female)
@@ -72,7 +85,10 @@ impl JackId {
         matches!(
             self,
             Self::StageStemOut(_)
+                | Self::LiveAudioIn(_)
                 | Self::MultitrackUsbOut
+                | Self::S16Out(_)
+                | Self::S16Aes50A
                 | Self::X32XlrOut(_)
                 | Self::X32AuxOut(_)
                 | Self::X32MonitorOut(_)
@@ -86,13 +102,16 @@ impl JackId {
     pub fn cable_kind(self) -> CableKind {
         match self {
             Self::StageStemOut(_)
+            | Self::LiveAudioIn(_)
+            | Self::S16In(_)
+            | Self::S16Out(_)
             | Self::X32LocalIn(_)
             | Self::X32XlrOut(_)
             | Self::MainPaIn(_)
             | Self::SubwooferIn
             | Self::StageWedgeIn(_) => CableKind::Xlr,
             Self::X32AuxIn(_) | Self::X32AuxOut(_) | Self::X32MonitorOut(_) => CableKind::Trs,
-            Self::X32Aes50(_) => CableKind::Aes50Cat5,
+            Self::X32Aes50(_) | Self::S16Aes50A => CableKind::Aes50Cat5,
             Self::MultitrackUsbOut | Self::X32UsbCard => CableKind::Usb,
         }
     }
@@ -100,7 +119,12 @@ impl JackId {
     pub fn label(self) -> String {
         match self {
             Self::StageStemOut(i) => format!("Stage Stem {}", i + 1),
+            Self::LiveAudioIn(0) => "Live Audio In 1 (L)".to_string(),
+            Self::LiveAudioIn(_) => "Live Audio In 2 (R)".to_string(),
             Self::MultitrackUsbOut => "PC Multitrack USB".to_string(),
+            Self::S16In(i) => format!("S16 In {}", i + 1),
+            Self::S16Out(i) => format!("S16 Out {}", i + 1),
+            Self::S16Aes50A => "S16 AES50-A".to_string(),
             Self::X32LocalIn(i) => format!("X32 Local In {}", i + 1),
             Self::X32AuxIn(i) => format!("X32 Aux In {}", i + 1),
             Self::X32UsbCard => "X32 X-USB Card".to_string(),
@@ -282,6 +306,26 @@ impl PatchbayState {
         let _ = self.connect(JackId::X32XlrOut(7), JackId::MainPaIn(1), CableColor::Red);
     }
 
+    /// Full 32-channel wiring with a virtual Behringer S16 Stagebox on AES50-A:
+    /// - Stage Stems 1..16 -> X32 Local In 1..16
+    /// - Stage Stems 17..32 -> S16 In 1..16 (via AES50-A Cat5e)
+    /// - Multitrack USB -> X32 X-USB Card
+    /// - X32 XLR Out 1..4 -> Stage Wedge 1..4
+    /// - X32 XLR Out 7..8 -> Main PA L/R
+    pub fn quick_patch_with_s16(&mut self) {
+        self.quick_patch_default();
+        for i in 0..16 {
+            let color = match i % 4 {
+                0 => CableColor::Green,
+                1 => CableColor::Blue,
+                2 => CableColor::Yellow,
+                _ => CableColor::Black,
+            };
+            let _ = self.connect(JackId::StageStemOut(16 + i), JackId::S16In(i), color);
+        }
+        let _ = self.connect(JackId::S16Aes50A, JackId::X32Aes50(0), CableColor::Blue);
+    }
+
     /// Returns the source jack currently plugged into `dest`, if any.
     pub fn source_for_input(&self, dest: JackId) -> Option<JackId> {
         self.cables.iter().find(|c| c.to == dest).map(|c| c.from)
@@ -292,10 +336,43 @@ impl PatchbayState {
         self.source_for_input(JackId::X32UsbCard) == Some(JackId::MultitrackUsbOut)
     }
 
+    /// Returns `Some(0)` if the virtual S16 Stagebox is connected to AES50-A, `Some(1)` for AES50-B, or `None`.
+    pub fn s16_connected_port(&self) -> Option<usize> {
+        if self.source_for_input(JackId::X32Aes50(0)) == Some(JackId::S16Aes50A) {
+            Some(0)
+        } else if self.source_for_input(JackId::X32Aes50(1)) == Some(JackId::S16Aes50A) {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
+    /// Resolves which input source (`StageStem` or `LiveIn`) feeds `X32LocalIn(local_idx)`.
+    pub fn input_source_for_local_in(&self, local_idx: usize) -> Option<PatchInputSource> {
+        match self.source_for_input(JackId::X32LocalIn(local_idx)) {
+            Some(JackId::StageStemOut(stem_idx)) if stem_idx < 32 => {
+                Some(PatchInputSource::StageStem(stem_idx))
+            }
+            Some(JackId::LiveAudioIn(li)) if li < 2 => Some(PatchInputSource::LiveIn(li)),
+            _ => None,
+        }
+    }
+
+    /// Resolves which input source (`StageStem` or `LiveIn`) feeds `S16In(s16_idx)`.
+    pub fn input_source_for_s16_in(&self, s16_idx: usize) -> Option<PatchInputSource> {
+        match self.source_for_input(JackId::S16In(s16_idx)) {
+            Some(JackId::StageStemOut(stem_idx)) if stem_idx < 32 => {
+                Some(PatchInputSource::StageStem(stem_idx))
+            }
+            Some(JackId::LiveAudioIn(li)) if li < 2 => Some(PatchInputSource::LiveIn(li)),
+            _ => None,
+        }
+    }
+
     /// Resolves which `StageStemOut(idx)` feeds `X32LocalIn(local_idx)`, if any.
     pub fn stage_stem_for_local_in(&self, local_idx: usize) -> Option<usize> {
-        match self.source_for_input(JackId::X32LocalIn(local_idx)) {
-            Some(JackId::StageStemOut(stem_idx)) => Some(stem_idx),
+        match self.input_source_for_local_in(local_idx) {
+            Some(PatchInputSource::StageStem(stem_idx)) => Some(stem_idx),
             _ => None,
         }
     }

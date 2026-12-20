@@ -2,13 +2,18 @@ use std::time::Duration;
 
 use crossbeam_channel::{bounded, Receiver, Sender};
 use egui::{Color32, ComboBox, RichText, Vec2};
-use x32_audio::{start_best_audio_backend, AudioBackend, MultitrackTransport, UsbRecorder};
+use x32_audio::{
+    load_show_file, save_show_file, start_best_audio_backend, AudioBackend, LiveAudioInput,
+    MultitrackTransport, UsbRecorder,
+};
 use x32_core::{
     ConsoleCommand, ConsoleState, ListenPoint, MeterSnapshot, PatchbayState, Scene,
     SelectedStrip, ShowFile,
 };
 use x32_dsp::DspEngine;
 use x32_learn::LearningSession;
+
+use crate::remote::RemoteController;
 
 use crate::views::{
     console::{render_console_view, ConsoleUiState, LeftFaderLayer},
@@ -37,6 +42,8 @@ pub struct X32EmulatorApp {
     meter_rx: Receiver<MeterSnapshot>,
     transport: MultitrackTransport,
     usb_recorder: UsbRecorder,
+    live_input: LiveAudioInput,
+    remote: RemoteController,
     audio_backend: Box<dyn AudioBackend>,
     audio_warning: Option<String>,
 
@@ -57,12 +64,15 @@ impl X32EmulatorApp {
         let patchbay = PatchbayState::default();
         let transport = MultitrackTransport::new();
         let usb_recorder = UsbRecorder::new();
+        let live_input = LiveAudioInput::new();
+        let remote = RemoteController::new();
 
         let (cmd_tx, cmd_rx) = bounded::<ConsoleCommand>(128);
         let (meter_tx, meter_rx) = bounded::<MeterSnapshot>(16);
 
         let mut engine = DspEngine::new(console.clone(), patchbay.clone(), cmd_rx, meter_tx);
         engine.set_usb_tape_hook(usb_recorder.audio_hook());
+        engine.set_live_input_hook(live_input.audio_hook());
         let provider = Box::new(transport.provider());
         let (audio_backend, audio_warning) = start_best_audio_backend(engine, provider);
 
@@ -76,6 +86,8 @@ impl X32EmulatorApp {
             meter_rx,
             transport,
             usb_recorder,
+            live_input,
+            remote,
             audio_backend,
             audio_warning,
             active_tab: MainTab::Console,
@@ -102,22 +114,35 @@ impl X32EmulatorApp {
 
     fn save_show_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .set_file_name("x32_show.json")
-            .add_filter("X32 Show JSON", &["json"])
+            .set_file_name("x32_show.x32show")
+            .add_filter("X32 Show inkl. Audio (.x32show)", &["x32show"])
+            .add_filter("X32 Show JSON ohne Audio (.json)", &["json"])
             .save_file()
         {
             let mut show = ShowFile::new("X32 Compact Show", self.console.clone(), self.patchbay.clone());
             show.scenes = self.scenes.clone();
-            match show.to_json_pretty() {
-                Ok(json) => {
-                    if let Err(e) = std::fs::write(&path, json) {
-                        self.status_toast = Some(format!("Speichern fehlgeschlagen: {e}"));
+            match save_show_file(&path, &mut show, &self.transport, &self.usb_recorder) {
+                Ok(summary) => {
+                    if summary.is_bundle {
+                        let usb_note = if summary.embedded_usb_track {
+                            " + USB-Track"
+                        } else {
+                            ""
+                        };
+                        self.status_toast = Some(format!(
+                            "Show gespeichert ({} Stems{usb_note}): {}",
+                            summary.embedded_stems,
+                            path.display()
+                        ));
                     } else {
-                        self.status_toast = Some(format!("Show gespeichert: {}", path.display()));
+                        self.status_toast = Some(format!(
+                            "Show JSON (ohne eingebettetes Audio) gespeichert: {}",
+                            path.display()
+                        ));
                     }
                 }
                 Err(e) => {
-                    self.status_toast = Some(format!("JSON-Fehler: {e}"));
+                    self.status_toast = Some(format!("Speichern fehlgeschlagen: {e}"));
                 }
             }
         }
@@ -125,20 +150,36 @@ impl X32EmulatorApp {
 
     fn load_show_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .add_filter("X32 Show JSON", &["json"])
+            .add_filter("X32 Show (.x32show, .json)", &["x32show", "json"])
             .pick_file()
         {
-            match std::fs::read_to_string(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|txt| ShowFile::from_json(&txt).map_err(|e| e.to_string()))
-            {
-                Ok(show) => {
-                    self.console = *show.current_state;
-                    self.patchbay = show.patchbay;
-                    self.scenes = show.scenes;
+            match load_show_file(&path, &self.transport, &self.usb_recorder) {
+                Ok(loaded) => {
+                    self.console = *loaded.show.current_state;
+                    self.patchbay = loaded.show.patchbay;
+                    self.scenes = loaded.show.scenes;
                     self.sync_console();
                     self.sync_patchbay();
-                    self.status_toast = Some(format!("Show geladen: {}", path.display()));
+                    if loaded.is_bundle {
+                        let usb_note = if loaded.loaded_usb_track {
+                            " + USB-Track"
+                        } else {
+                            ""
+                        };
+                        self.status_toast = Some(format!(
+                            "Show geladen ({} Stems{usb_note}): {}",
+                            loaded.loaded_stems,
+                            path.display()
+                        ));
+                    } else if loaded.loaded_stems > 0 {
+                        self.status_toast = Some(format!(
+                            "Show JSON geladen ({} Stems nachgeladen): {}",
+                            loaded.loaded_stems,
+                            path.display()
+                        ));
+                    } else {
+                        self.status_toast = Some(format!("Show geladen: {}", path.display()));
+                    }
                 }
                 Err(e) => {
                     self.status_toast = Some(format!("Laden fehlgeschlagen: {e}"));
@@ -244,7 +285,7 @@ impl X32EmulatorApp {
             ];
             for (slot, key) in num_keys.into_iter().enumerate() {
                 if i.key_pressed(key) {
-                    self.console.selected = match self.console_ui.left_layer {
+                    let next_strip = match self.console_ui.left_layer {
                         LeftFaderLayer::Ch1_8 => SelectedStrip::Input(slot),
                         LeftFaderLayer::Ch9_16 => SelectedStrip::Input(8 + slot),
                         LeftFaderLayer::Ch17_24 => SelectedStrip::Input(16 + slot),
@@ -254,6 +295,8 @@ impl X32EmulatorApp {
                         LeftFaderLayer::Bus1_8 => SelectedStrip::MixBus(slot),
                         LeftFaderLayer::Bus9_16 => SelectedStrip::MixBus(8 + slot),
                     };
+                    self.console.select_strip(next_strip);
+                    sync_needed = true;
                 }
             }
         });
@@ -267,6 +310,9 @@ impl eframe::App for X32EmulatorApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_keyboard_shortcuts(ctx);
         self.usb_recorder.poll();
+        if self.remote.poll(&mut self.console, &self.scenes) {
+            self.sync_console();
+        }
         // Drain all queued meter frames to keep the freshest one
         while let Ok(m) = self.meter_rx.try_recv() {
             self.meters = m;
@@ -277,6 +323,9 @@ impl eframe::App for X32EmulatorApp {
             || self.transport.is_test_signal()
             || self.usb_recorder.is_recording()
             || self.usb_recorder.is_playing()
+            || self.live_input.is_running()
+            || self.remote.is_osc_running()
+            || self.remote.midi_running
             || self.console.monitor.osc_on
             || self.meters.main_lr_db[0] > -85.0
             || self.meters.main_lr_db[1] > -85.0
@@ -335,6 +384,31 @@ impl eframe::App for X32EmulatorApp {
                 }
 
                 ui.separator();
+
+                if self.transport.loaded_count() == 0
+                    && ui
+                        .button(RichText::new("Demo-Band").color(Color32::from_rgb(245, 195, 65)))
+                        .on_hover_text("12-Spur Live-Band sofort laden (120 BPM Loop)")
+                        .clicked()
+                {
+                    let specs = self.transport.load_demo_band();
+                    for (idx, spec) in specs.into_iter().take(32).enumerate() {
+                        self.patchbay.stage_stem_labels[idx] = spec.stem.name.clone();
+                        self.patchbay.stage_mic_types[idx] = spec.mic_type;
+                        let ch = &mut self.console.channels[idx];
+                        ch.scribble.name = spec.stem.name.chars().take(10).collect();
+                        ch.scribble.color = spec.color;
+                        ch.scribble.icon = spec.icon;
+                        ch.preamp.phantom_48v = spec.mic_type == x32_core::MicType::Condenser48V;
+                        ch.pan = spec.default_pan;
+                        ch.fader = spec.default_fader;
+                        ch.mute = false;
+                        ch.main_st = true;
+                    }
+                    self.sync_console();
+                    self.sync_patchbay();
+                    self.status_toast = Some("Demo-Band (12 Spuren) geladen — Play drücken!".to_string());
+                }
 
                 // Quick Play/Pause right in top bar
                 let playing = self.transport.is_playing();
@@ -486,6 +560,7 @@ impl eframe::App for X32EmulatorApp {
                      • Pfeil links/rechts: TFT-Unterreiter blättern\n\
                      • S: Sends on Fader | M: Mute | U: Utility | Esc: Clear Solo\n\
                      • ASSIGN 1-8: Linksklick = Aktion / Tap Tempo | Rechtsklick = Funktion wechseln\n\
+                     • Shift + Klick auf linke Layer-Taste: Page auf rechte Fader-Bank legen\n\
                      • Shift + Ziehen: Feinregelung | Doppelklick: 0 dB / Reset",
                 );
             });
@@ -560,6 +635,7 @@ impl eframe::App for X32EmulatorApp {
                     &mut self.console_ui,
                     &mut self.scenes,
                     &self.usb_recorder,
+                    &mut self.remote,
                     self.transport.is_playing(),
                 ) {
                     self.sync_console();
@@ -568,10 +644,13 @@ impl eframe::App for X32EmulatorApp {
             MainTab::Patchbay => {
                 if render_patchbay_view(
                     ui,
+                    &mut self.console,
                     &mut self.patchbay,
                     &self.meters,
+                    &self.live_input,
                     &mut self.patchbay_ui,
                 ) {
+                    self.sync_console();
                     self.sync_patchbay();
                 }
             }
@@ -592,6 +671,8 @@ impl eframe::App for X32EmulatorApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.live_input.stop();
+        self.remote.stop_all();
         self.audio_backend.stop();
     }
 }

@@ -174,6 +174,15 @@ impl MultitrackTransport {
         }
     }
 
+    /// Returns a cheap `Arc`-cloned snapshot of all 32 stem slots.
+    pub fn snapshot_stems(&self) -> [Option<Arc<AudioStem>>; 32] {
+        if let Ok(rack) = self.rack.read() {
+            std::array::from_fn(|i| rack.stems[i].clone())
+        } else {
+            std::array::from_fn(|_| None)
+        }
+    }
+
     pub fn loaded_count(&self) -> usize {
         if let Ok(rack) = self.rack.read() {
             rack.stems.iter().filter(|s| s.is_some()).count()
@@ -257,6 +266,20 @@ impl MultitrackTransport {
     pub fn seek_to_loop_start(&self) {
         let a = self.loop_start_samples.load(Ordering::Relaxed);
         self.position_samples.store(a, Ordering::Relaxed);
+    }
+
+    /// Generates and loads the built-in 12-track synthetic live band into slots 0..12.
+    pub fn load_demo_band(&self) -> Vec<crate::demo_band::DemoStemSpec> {
+        let specs = crate::demo_band::generate_demo_band();
+        self.clear_all();
+        for (idx, spec) in specs.iter().enumerate().take(32) {
+            self.set_stem(idx, spec.stem.clone());
+        }
+        self.set_test_signal(false);
+        self.set_loop(true);
+        self.reset_loop_range();
+        self.seek_seconds(0.0);
+        specs
     }
 }
 

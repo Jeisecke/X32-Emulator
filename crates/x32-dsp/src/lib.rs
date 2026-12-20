@@ -6,7 +6,8 @@ pub mod rta;
 
 pub use biquad::Biquad;
 pub use engine::{
-    DspEngine, MultitrackFrameProvider, SilentProvider, UsbTapeHook, BLOCK_SIZE, SAMPLE_RATE,
+    DspEngine, LiveInputHook, MultitrackFrameProvider, SilentProvider, UsbTapeHook, BLOCK_SIZE,
+    SAMPLE_RATE,
 };
 
 #[cfg(test)]
@@ -1095,5 +1096,164 @@ mod tests {
         let rms_dimmed = rms(&l);
         assert!(rms_dimmed < rms_before * 0.2, "Talkback auto-dim must attenuate monitor ({rms_dimmed} vs {rms_before})");
         assert!(engine.last_meters().bus_db[2] > -40.0, "Talkback A must inject into MixBus 3");
+    }
+
+    #[test]
+    fn s16_stagebox_aes50_routes_ch17_32_and_s16_outputs() {
+        let mut console = ConsoleState::default();
+        let mut pb = PatchbayState::default();
+        pb.quick_patch_with_s16();
+        // Route Ch 17-24 from AES50-A 1-8 (S16 In 1-8) and S16 Out 1-8 from Out 1-8
+        console.routing.input_blocks[2] = x32_core::InputBlockSource::Aes50A1_8;
+        console.routing.aes50a_out_blocks[0] = x32_core::OutputBlockSource::Out1_8;
+        console.routing.outputs[6].source = OutputSource::MainL;
+        console.routing.outputs[7].source = OutputSource::MainR;
+        console.channels[16].fader = 0.75; // Ch 17 fed by S16 In 1 (Stage Stem 17)
+        console.channels[16].main_st = true;
+        console.main_bus.lr_fader = 0.75;
+        let _ = pb.connect(JackId::S16Out(6), JackId::MainPaIn(0), CableColor::Red);
+        let _ = pb.connect(JackId::S16Out(7), JackId::MainPaIn(1), CableColor::Red);
+
+        let (_tx, rx) = bounded(4);
+        let (mtx, _mrx) = bounded(4);
+        let mut engine = DspEngine::new(console, pb, rx, mtx);
+        let mut src = SineProvider::new(440.0, 0.4, 1 << 16); // Stage Stem 17 (index 16)
+        let mut l = [0.0_f32; BLOCK_SIZE];
+        let mut r = [0.0_f32; BLOCK_SIZE];
+        for _ in 0..4 {
+            engine.process_block(&mut src, &mut l, &mut r);
+        }
+        assert!(rms(&l) > 0.1 && rms(&r) > 0.1, "S16 AES50-A Ch 17 -> S16 Out 7/8 -> PA must be audible");
+    }
+
+    #[test]
+    fn live_audio_input_patches_into_channel_strip() {
+        struct ConstLiveHook(f32);
+        impl LiveInputHook for ConstLiveHook {
+            fn fill_live_input(&mut self, l: &mut [f32; BLOCK_SIZE], r: &mut [f32; BLOCK_SIZE]) -> bool {
+                l.fill(self.0);
+                r.fill(0.0);
+                true
+            }
+        }
+        let mut console = ConsoleState::default();
+        let mut pb = PatchbayState::default();
+        let _ = pb.connect(JackId::LiveAudioIn(0), JackId::X32LocalIn(0), CableColor::Red);
+        console.channels[0].fader = 0.75;
+        console.channels[0].main_st = true;
+        console.main_bus.lr_fader = 0.75;
+
+        let (_tx, rx) = bounded(4);
+        let (mtx, _mrx) = bounded(4);
+        let mut engine = DspEngine::new(console, pb, rx, mtx);
+        engine.set_live_input_hook(Box::new(ConstLiveHook(0.3)));
+        let mut l = [0.0_f32; BLOCK_SIZE];
+        let mut r = [0.0_f32; BLOCK_SIZE];
+        for _ in 0..4 {
+            engine.process_block(&mut SilentProvider, &mut l, &mut r);
+        }
+        assert!(rms(&l) > 0.1, "Patched LiveAudioIn(0) must feed Ch 1 -> Main PA");
+    }
+
+    #[test]
+    fn rta_follows_selected_channel_and_resets_on_switch() {
+        use x32_core::SelectedStrip;
+        struct DualToneProvider {
+            phase_lo: f32,
+            phase_hi: f32,
+        }
+        impl MultitrackFrameProvider for DualToneProvider {
+            fn fill_stage_block(&mut self, stems: &mut [[f32; BLOCK_SIZE]; 32]) {
+                for s in 0..BLOCK_SIZE {
+                    self.phase_lo += 2.0 * PI * 100.0 / SAMPLE_RATE;
+                    self.phase_hi += 2.0 * PI * 4000.0 / SAMPLE_RATE;
+                    if self.phase_lo > 2.0 * PI {
+                        self.phase_lo -= 2.0 * PI;
+                    }
+                    if self.phase_hi > 2.0 * PI {
+                        self.phase_hi -= 2.0 * PI;
+                    }
+                    stems[0][s] = self.phase_lo.sin() * 0.5;
+                    stems[1][s] = self.phase_hi.sin() * 0.5;
+                }
+            }
+        }
+
+        let peak_hz = |bins: &[f32; 31]| -> (f32, f32) {
+            let (idx, &db) = bins
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .unwrap();
+            (x32_core::ISO_31_BANDS_HZ[idx], db)
+        };
+
+        let mut console = ConsoleState::default();
+        let pb = PatchbayState::default();
+        console.rta_follow_selected = true;
+        console.selected = SelectedStrip::Input(0);
+        console.channels[0].fader = 0.75;
+        console.channels[0].main_st = true;
+        console.channels[0].main_mono = false;
+        console.channels[1].fader = 0.75;
+        console.channels[1].main_st = false;
+        console.channels[1].main_mono = false;
+        console.main_bus.lr_fader = 0.75;
+        console.main_bus.mc_fader = 0.75;
+
+        let (tx, rx) = bounded(8);
+        let (mtx, _mrx) = bounded(8);
+        let mut engine = DspEngine::new(console.clone(), pb, rx, mtx);
+        let mut src = DualToneProvider {
+            phase_lo: 0.0,
+            phase_hi: 0.0,
+        };
+        let mut l = [0.0_f32; BLOCK_SIZE];
+        let mut r = [0.0_f32; BLOCK_SIZE];
+
+        // 24 blocks = 3072 samples > 2048 FFT window
+        for _ in 0..24 {
+            engine.process_block(&mut src, &mut l, &mut r);
+        }
+        let (hz0, db0) = peak_hz(&engine.last_meters().rta_bins_db);
+        assert!(hz0 <= 160.0 && db0 > -40.0, "CH 1 RTA peak should be bass (got {hz0} Hz @ {db0} dB)");
+
+        // Switch to CH 2 (4 kHz) — old bass energy must reset cleanly
+        console.selected = SelectedStrip::Input(1);
+        tx.send(x32_core::ConsoleCommand::UpdateConsole(Box::new(console.clone()))).unwrap();
+        for _ in 0..24 {
+            engine.process_block(&mut src, &mut l, &mut r);
+        }
+        let (hz1, db1) = peak_hz(&engine.last_meters().rta_bins_db);
+        assert!(
+            (3000.0..=5000.0).contains(&hz1) && db1 > -40.0,
+            "CH 2 RTA peak should be ~4 kHz (got {hz1} Hz @ {db1} dB)"
+        );
+        let bass_after_switch = engine.last_meters().rta_bins_db[7]; // 100 Hz band
+        assert!(
+            bass_after_switch < -60.0,
+            "Old CH 1 bass bin must clear on channel switch (got {bass_after_switch} dB)"
+        );
+
+        // Switch to silent Main M/C while Main LR carries 100 Hz: M/C must NOT show Main LR
+        console.selected = SelectedStrip::MainMc;
+        tx.send(x32_core::ConsoleCommand::UpdateConsole(Box::new(console.clone()))).unwrap();
+        for _ in 0..24 {
+            engine.process_block(&mut src, &mut l, &mut r);
+        }
+        let (_, db_mc) = peak_hz(&engine.last_meters().rta_bins_db);
+        assert!(db_mc < -70.0, "Silent Main M/C RTA must not show Main LR (got {db_mc} dB)");
+
+        // Switch to DCA: must reset instead of holding stale bins
+        console.selected = SelectedStrip::Input(0);
+        tx.send(x32_core::ConsoleCommand::UpdateConsole(Box::new(console.clone()))).unwrap();
+        for _ in 0..24 {
+            engine.process_block(&mut src, &mut l, &mut r);
+        }
+        console.selected = SelectedStrip::Dca(0);
+        tx.send(x32_core::ConsoleCommand::UpdateConsole(Box::new(console))).unwrap();
+        engine.process_block(&mut src, &mut l, &mut r);
+        let (_, db_dca) = peak_hz(&engine.last_meters().rta_bins_db);
+        assert!(db_dca < -80.0, "DCA RTA must reset to floor (got {db_dca} dB)");
     }
 }

@@ -260,6 +260,29 @@ pub fn render_transport_view(
         .inner_margin(10.0_f32)
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button(RichText::new("Demo-Band laden (12 Spuren)").strong().color(Color32::from_rgb(245, 195, 65)))
+                    .on_hover_text("Generiert eine sofort mischbare 12-Spur Live-Band (120 BPM, 8 Takte, Loop) inkl. Namen, Farben, Icons & +48V.")
+                    .clicked()
+                {
+                    let specs = transport.load_demo_band();
+                    for (idx, spec) in specs.into_iter().take(32).enumerate() {
+                        patchbay.stage_stem_labels[idx] = spec.stem.name.clone();
+                        patchbay.stage_mic_types[idx] = spec.mic_type;
+                        let ch = &mut console.channels[idx];
+                        ch.scribble.name = spec.stem.name.chars().take(10).collect();
+                        ch.scribble.color = spec.color;
+                        ch.scribble.icon = spec.icon;
+                        ch.preamp.phantom_48v = spec.mic_type == x32_core::MicType::Condenser48V;
+                        ch.pan = spec.default_pan;
+                        ch.fader = spec.default_fader;
+                        ch.mute = false;
+                        ch.main_st = true;
+                    }
+                    ui_state.status_msg = Some("Demo-Band (12 Spuren, 120 BPM, 16 s Loop) geladen — einfach ▶ Play drücken!".to_string());
+                    changed = true;
+                }
+
                 if ui.button("Ordner mit Stems laden...").clicked() {
                     if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                         match load_multitrack_folder(&dir, ui_state.split_stereo) {

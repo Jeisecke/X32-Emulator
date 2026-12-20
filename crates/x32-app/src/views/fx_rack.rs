@@ -627,7 +627,7 @@ fn render_fx_browser(
             let theme = theme_for_fx(preview_fx);
             egui::Frame::NONE
                 .fill(Color32::from_rgb(12, 20, 32))
-                .stroke(Stroke::new(1.0, theme.accent))
+                .stroke(Stroke::new(1.0_f32, theme.accent))
                 .corner_radius(4.0)
                 .inner_margin(egui::Margin::same(6))
                 .show(ui, |ui| {
@@ -725,9 +725,9 @@ fn render_fx_home_rack(
                     if ui.is_rect_visible(rect) {
                         let p = ui.painter();
                         let selected_border = if *active_slot == i || resp.hovered() {
-                            Stroke::new(1.5, theme.accent)
+                            Stroke::new(1.5_f32, theme.accent)
                         } else {
-                            Stroke::new(1.0, Color32::from_rgb(45, 55, 70))
+                            Stroke::new(1.0_f32, Color32::from_rgb(45, 55, 70))
                         };
 
                         // Brushed metal chassis & 3D rack ears
@@ -967,7 +967,7 @@ fn draw_mini_emblem(
                 let norm = (gr_db / 20.0).clamp(0.0, 1.0);
                 let ang = -0.35 * PI - norm * (0.30 * PI);
                 let tip = pivot + Vec2::new(ang.cos(), ang.sin()) * (vu_r.height() * 0.85);
-                p.line_segment([pivot, tip], Stroke::new(1.5, Color32::from_rgb(25, 25, 25)));
+                p.line_segment([pivot, tip], Stroke::new(1.5_f32, Color32::from_rgb(25, 25, 25)));
             }
         }
         FxCategory::Reverb => {
@@ -987,7 +987,7 @@ fn draw_mini_emblem(
                     rect.bottom() - 3.0 - amp * (rect.height() - 6.0),
                 ));
             }
-            p.add(Shape::line(pts, Stroke::new(1.5, theme.accent)));
+            p.add(Shape::line(pts, Stroke::new(1.5_f32, theme.accent)));
         }
         FxCategory::Delay => {
             for k in 0..5 {
@@ -995,7 +995,7 @@ fn draw_mini_emblem(
                 let h = (rect.height() - 6.0) * (slot.dly_feedback.max(0.25)).powi(k as i32);
                 p.line_segment(
                     [Pos2::new(x, rect.bottom() - 3.0), Pos2::new(x, rect.bottom() - 3.0 - h)],
-                    Stroke::new(2.0, theme.accent),
+                    Stroke::new(2.0_f32, theme.accent),
                 );
             }
         }
@@ -1006,7 +1006,7 @@ fn draw_mini_emblem(
                 let y = rect.center().y + (t * 2.0 * PI).sin() * (rect.height() * 0.32);
                 pts.push(Pos2::new(rect.left() + 3.0 + t * (rect.width() - 6.0), y));
             }
-            p.add(Shape::line(pts, Stroke::new(1.5, theme.accent)));
+            p.add(Shape::line(pts, Stroke::new(1.5_f32, theme.accent)));
         }
         FxCategory::EqEnhancer => {
             if matches!(slot.fx_type, FxType::DualGeq31 | FxType::TruEq31) {
@@ -1019,7 +1019,7 @@ fn draw_mini_emblem(
                         rect.center().y - g * (rect.height() * 0.38),
                     ));
                 }
-                p.add(Shape::line(pts, Stroke::new(1.5, theme.accent)));
+                p.add(Shape::line(pts, Stroke::new(1.5_f32, theme.accent)));
             } else {
                 let mut pts = Vec::with_capacity(12);
                 for i in 0..12 {
@@ -1027,7 +1027,7 @@ fn draw_mini_emblem(
                     let amp = rect.center().y - (t * PI).sin() * (rect.height() * 0.3);
                     pts.push(Pos2::new(rect.left() + 3.0 + t * (rect.width() - 6.0), amp));
                 }
-                p.add(Shape::line(pts, Stroke::new(1.5, theme.accent)));
+                p.add(Shape::line(pts, Stroke::new(1.5_f32, theme.accent)));
             }
         }
         FxCategory::Utility => {
@@ -1528,7 +1528,7 @@ fn render_reverb_faceplate(
     if ui.is_rect_visible(vrect) {
         let p = ui.painter();
         p.rect_filled(vrect, 3.0, Color32::from_rgb(10, 15, 22));
-        p.rect_stroke(vrect, 3.0, Stroke::new(1.0, Color32::from_rgb(40, 58, 80)), StrokeKind::Inside);
+        p.rect_stroke(vrect, 3.0, Stroke::new(1.0_f32, Color32::from_rgb(40, 58, 80)), StrokeKind::Inside);
 
         let plot = vrect.shrink2(Vec2::new(8.0, 6.0));
         let in_norm = ((in_db[0].max(in_db[1]) + 54.0) / 54.0).clamp(0.15, 1.0);
@@ -1539,7 +1539,7 @@ fn render_reverb_faceplate(
                 Pos2::new(plot.left(), plot.bottom()),
                 Pos2::new(plot.left(), plot.bottom() - in_norm * plot.height()),
             ],
-            Stroke::new(2.5, Color32::from_rgb(245, 245, 245)),
+            Stroke::new(2.5_f32, Color32::from_rgb(245, 245, 245)),
         );
 
         let mut pts = Vec::with_capacity(36);
@@ -1570,7 +1570,7 @@ fn render_reverb_faceplate(
                 );
             }
         }
-        p.add(Shape::line(pts, Stroke::new(2.0, theme.accent)));
+        p.add(Shape::line(pts, Stroke::new(2.0_f32, theme.accent)));
         p.text(
             Pos2::new(vrect.right() - 8.0, vrect.top() + 10.0),
             Align2::RIGHT_CENTER,
@@ -1626,7 +1626,7 @@ fn render_delay_faceplate(
     if ui.is_rect_visible(vrect) {
         let p = ui.painter();
         p.rect_filled(vrect, 3.0, Color32::from_rgb(8, 18, 16));
-        p.rect_stroke(vrect, 3.0, Stroke::new(1.0, Color32::from_rgb(40, 80, 65)), StrokeKind::Inside);
+        p.rect_stroke(vrect, 3.0, Stroke::new(1.0_f32, Color32::from_rgb(40, 80, 65)), StrokeKind::Inside);
 
         let plot = vrect.shrink2(Vec2::new(10.0, 6.0));
         let level_boost = ((in_db[0].max(in_db[1]).max(out_db[0]) + 48.0) / 48.0).clamp(0.45, 1.0);
@@ -1648,7 +1648,7 @@ fn render_delay_faceplate(
                     );
                 }
             }
-            p.add(Shape::line(chm_pts, Stroke::new(1.2, Color32::from_rgb(110, 195, 250))));
+            p.add(Shape::line(chm_pts, Stroke::new(1.2_f32, Color32::from_rgb(110, 195, 250))));
         }
 
         let max_ms = 1600.0;
@@ -1658,11 +1658,11 @@ fn render_delay_faceplate(
             let xr = plot.left() + ((slot.dly_time_r_ms * tap as f32) / max_ms).clamp(0.02, 0.98) * plot.width();
             p.line_segment(
                 [Pos2::new(xl, plot.bottom()), Pos2::new(xl, plot.bottom() - amp * plot.height())],
-                Stroke::new(2.2, Color32::from_rgb(80, 235, 145)),
+                Stroke::new(2.2_f32, Color32::from_rgb(80, 235, 145)),
             );
             p.line_segment(
                 [Pos2::new(xr, plot.bottom()), Pos2::new(xr, plot.bottom() - amp * plot.height() * 0.85)],
-                Stroke::new(2.2, Color32::from_rgb(80, 195, 250)),
+                Stroke::new(2.2_f32, Color32::from_rgb(80, 195, 250)),
             );
         }
         p.text(
@@ -1745,7 +1745,7 @@ fn render_mod_faceplate(
     if ui.is_rect_visible(vrect) {
         let p = ui.painter();
         p.rect_filled(vrect, 3.0, Color32::from_rgb(12, 16, 24));
-        p.rect_stroke(vrect, 3.0, Stroke::new(1.0, theme.accent), StrokeKind::Inside);
+        p.rect_stroke(vrect, 3.0, Stroke::new(1.0_f32, theme.accent), StrokeKind::Inside);
         let plot = vrect.shrink2(Vec2::new(8.0, 5.0));
 
         if t == FxType::RotarySpeaker {
@@ -1756,18 +1756,18 @@ fn render_mod_faceplate(
             let c_drum = Pos2::new(plot.left() + r + 14.0, plot.center().y);
             let c_horn = Pos2::new(plot.left() + r * 3.4 + 28.0, plot.center().y);
 
-            p.circle_stroke(c_drum, r, Stroke::new(1.3, Color32::from_rgb(180, 140, 95)));
+            p.circle_stroke(c_drum, r, Stroke::new(1.3_f32, Color32::from_rgb(180, 140, 95)));
             p.line_segment(
                 [c_drum, c_drum + Vec2::new(drum_ang.cos(), drum_ang.sin()) * (r - 2.0)],
-                Stroke::new(2.2, theme.accent),
+                Stroke::new(2.2_f32, theme.accent),
             );
-            p.circle_stroke(c_horn, r, Stroke::new(1.3, Color32::from_rgb(120, 200, 250)));
+            p.circle_stroke(c_horn, r, Stroke::new(1.3_f32, Color32::from_rgb(120, 200, 250)));
             p.line_segment(
                 [
                     c_horn - Vec2::new(horn_ang.cos(), horn_ang.sin()) * (r - 2.0),
                     c_horn + Vec2::new(horn_ang.cos(), horn_ang.sin()) * (r - 2.0),
                 ],
-                Stroke::new(2.2, Color32::from_rgb(120, 220, 255)),
+                Stroke::new(2.2_f32, Color32::from_rgb(120, 220, 255)),
             );
             p.text(
                 Pos2::new(vrect.right() - 8.0, vrect.center().y),
@@ -1802,7 +1802,7 @@ fn render_mod_faceplate(
                 let ny = ((mag_db + 24.0) / 36.0).clamp(0.0, 1.0);
                 pts.push(Pos2::new(x, plot.bottom() - ny * plot.height()));
             }
-            p.add(Shape::line(pts, Stroke::new(2.0, theme.accent)));
+            p.add(Shape::line(pts, Stroke::new(2.0_f32, theme.accent)));
             p.text(
                 Pos2::new(vrect.right() - 8.0, vrect.top() + 9.0),
                 Align2::RIGHT_CENTER,
@@ -1817,7 +1817,7 @@ fn render_mod_faceplate(
             let shift_r = ((slot.pitch_semitones - slot.pitch_cents * 0.01) / 12.5).clamp(-1.0, 1.0);
             p.line_segment(
                 [Pos2::new(mid_x, plot.top() + 4.0), Pos2::new(mid_x, plot.bottom() - 4.0)],
-                Stroke::new(1.0, Color32::from_rgb(70, 90, 115)),
+                Stroke::new(1.0_f32, Color32::from_rgb(70, 90, 115)),
             );
             let xl = mid_x + shift_l * (plot.width() * 0.42);
             let xr = mid_x + shift_r * (plot.width() * 0.42);
@@ -1847,8 +1847,8 @@ fn render_mod_faceplate(
                 pts_l.push(Pos2::new(x, plot.center().y + (u * cycles * 2.0 * PI + anim).sin() * amp));
                 pts_r.push(Pos2::new(x, plot.center().y + (u * cycles * 2.0 * PI + anim + phase_r).sin() * amp));
             }
-            p.add(Shape::line(pts_l, Stroke::new(1.8, theme.accent)));
-            p.add(Shape::line(pts_r, Stroke::new(1.5, Color32::from_rgb(245, 195, 70))));
+            p.add(Shape::line(pts_l, Stroke::new(1.8_f32, theme.accent)));
+            p.add(Shape::line(pts_r, Stroke::new(1.5_f32, Color32::from_rgb(245, 195, 70))));
         }
     }
     vresp.on_hover_text("Echtzeit-Modulations-/Filter-Visualisierung des aktiven Effekts");
@@ -1942,7 +1942,7 @@ fn draw_mini_dyn_transfer(
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         p.rect_filled(rect, 3.0, Color32::from_rgb(10, 14, 22));
-        p.rect_stroke(rect, 3.0, Stroke::new(1.0, Color32::from_rgb(45, 58, 78)), StrokeKind::Inside);
+        p.rect_stroke(rect, 3.0, Stroke::new(1.0_f32, Color32::from_rgb(45, 58, 78)), StrokeKind::Inside);
         let to_p = |x_db: f32, y_db: f32| -> Pos2 {
             let nx = ((x_db + 42.0) / 42.0).clamp(0.0, 1.0);
             let ny = ((y_db + 42.0) / 42.0).clamp(0.0, 1.0);
@@ -1953,7 +1953,7 @@ fn draw_mini_dyn_transfer(
         };
         p.line_segment(
             [to_p(-42.0, -42.0), to_p(0.0, 0.0)],
-            Stroke::new(0.9, Color32::from_rgb(45, 58, 75)),
+            Stroke::new(0.9_f32, Color32::from_rgb(45, 58, 75)),
         );
         let mut pts = Vec::with_capacity(28);
         let slope = 1.0 / ratio.max(1.0);
@@ -1967,7 +1967,7 @@ fn draw_mini_dyn_transfer(
             };
             pts.push(to_p(x, y));
         }
-        p.add(Shape::line(pts, Stroke::new(1.8, accent)));
+        p.add(Shape::line(pts, Stroke::new(1.8_f32, accent)));
         let dot = to_p(in_level_db.clamp(-42.0, 0.0), (in_level_db - gr_db).clamp(-42.0, 0.0));
         p.circle_filled(dot, 3.0, Color32::from_rgb(90, 230, 140));
     }
@@ -2097,7 +2097,7 @@ fn render_dynamics_faceplate(
                 if ui.is_rect_visible(brect) {
                     let p = ui.painter();
                     p.rect_filled(brect, 3.0, Color32::from_rgb(10, 14, 20));
-                    p.rect_stroke(brect, 3.0, Stroke::new(1.0, theme.accent), StrokeKind::Inside);
+                    p.rect_stroke(brect, 3.0, Stroke::new(1.0_f32, theme.accent), StrokeKind::Inside);
                     let bw = (brect.width() - 12.0) / 5.0;
                     for (b, lbl) in ["LO", "L-M", "MID", "H-M", "HI"].iter().enumerate() {
                         let x0 = brect.left() + 6.0 + b as f32 * bw + 2.0;
@@ -2166,7 +2166,7 @@ fn render_dynamics_faceplate(
                 if ui.is_rect_visible(srect) {
                     let p = ui.painter();
                     p.rect_filled(srect, 3.0, Color32::from_rgb(10, 16, 24));
-                    p.rect_stroke(srect, 3.0, Stroke::new(1.0, Color32::from_rgb(55, 80, 96)), StrokeKind::Inside);
+                    p.rect_stroke(srect, 3.0, Stroke::new(1.0_f32, Color32::from_rgb(55, 80, 96)), StrokeKind::Inside);
                     let f_norm = ((slot.mod_tone_hz.clamp(2200.0, 11000.0).log10() - 2200.0_f32.log10())
                         / (11000.0_f32.log10() - 2200.0_f32.log10()))
                         .clamp(0.1, 0.9);
@@ -2175,15 +2175,15 @@ fn render_dynamics_faceplate(
                     let top_y = srect.top() + 12.0;
                     p.line_segment(
                         [Pos2::new(srect.left() + 4.0, top_y), Pos2::new(cx - 10.0, top_y)],
-                        Stroke::new(2.0, theme.accent),
+                        Stroke::new(2.0_f32, theme.accent),
                     );
                     p.line_segment(
                         [Pos2::new(cx - 10.0, top_y), Pos2::new(cx, top_y + cut_norm * 36.0)],
-                        Stroke::new(2.0, Color32::from_rgb(245, 130, 95)),
+                        Stroke::new(2.0_f32, Color32::from_rgb(245, 130, 95)),
                     );
                     p.line_segment(
                         [Pos2::new(cx, top_y + cut_norm * 36.0), Pos2::new(srect.right() - 4.0, top_y + cut_norm * 32.0)],
-                        Stroke::new(2.0, Color32::from_rgb(245, 130, 95)),
+                        Stroke::new(2.0_f32, Color32::from_rgb(245, 130, 95)),
                     );
                     p.text(
                         Pos2::new(srect.center().x, srect.bottom() - 8.0),
@@ -2412,7 +2412,7 @@ fn render_geq_faceplate(
     if ui.is_rect_visible(rect) {
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 3.0, Color32::from_rgb(8, 13, 20));
-        p.rect_stroke(rect, 3.0, Stroke::new(1.0, Color32::from_rgb(42, 62, 86)), StrokeKind::Inside);
+        p.rect_stroke(rect, 3.0, Stroke::new(1.0_f32, Color32::from_rgb(42, 62, 86)), StrokeKind::Inside);
 
         // dB grid lines (+12, +6, 0, -6, -12)
         for db in [-12.0_f32, -6.0, 0.0, 6.0, 12.0] {
@@ -2420,7 +2420,7 @@ fn render_geq_faceplate(
             p.line_segment(
                 [Pos2::new(rect.left() + 2.0, gy), Pos2::new(rect.right() - 2.0, gy)],
                 Stroke::new(
-                    if db == 0.0 { 1.1 } else { 0.6 },
+                    if db == 0.0 { 1.1 } else { 0.6_f32 },
                     if db == 0.0 {
                         Color32::from_rgb(75, 102, 134)
                     } else {
@@ -2556,7 +2556,7 @@ fn render_geq_faceplate(
             }
             p.add(Shape::line(
                 curve_pts,
-                Stroke::new(1.6, Color32::from_rgba_unmultiplied(255, 240, 150, 210)),
+                Stroke::new(1.6_f32, Color32::from_rgba_unmultiplied(255, 240, 150, 210)),
             ));
         }
     }
@@ -2591,12 +2591,12 @@ fn render_xtec_faceplate(
     if ui.is_rect_visible(vrect) {
         let p = ui.painter();
         p.rect_filled(vrect, 3.0, Color32::from_rgb(10, 17, 26));
-        p.rect_stroke(vrect, 3.0, Stroke::new(1.0, theme.accent), StrokeKind::Inside);
+        p.rect_stroke(vrect, 3.0, Stroke::new(1.0_f32, theme.accent), StrokeKind::Inside);
         let plot = vrect.shrink2(Vec2::new(8.0, 6.0));
         let mid_y = plot.center().y;
         p.line_segment(
             [Pos2::new(plot.left(), mid_y), Pos2::new(plot.right(), mid_y)],
-            Stroke::new(0.8, Color32::from_rgb(55, 78, 108)),
+            Stroke::new(0.8_f32, Color32::from_rgb(55, 78, 108)),
         );
 
         let bands: Vec<EqBand> = if t == FxType::XtecEq1 {
@@ -2633,7 +2633,7 @@ fn render_xtec_faceplate(
                 plot.bottom() - ny * plot.height(),
             ));
         }
-        p.add(Shape::line(pts, Stroke::new(2.0, theme.accent)));
+        p.add(Shape::line(pts, Stroke::new(2.0_f32, theme.accent)));
     }
     vresp.on_hover_text(if t == FxType::XtecEq1 {
         "Echtzeit-Pultec-EQP-1A-Kurve (zeigt u.a. den typischen Low-Boost+Atten-Dip über 80–150 Hz)"
@@ -2705,7 +2705,7 @@ fn render_enhancer_faceplate(
     if ui.is_rect_visible(vrect) {
         let p = ui.painter();
         p.rect_filled(vrect, 3.0, Color32::from_rgb(12, 16, 22));
-        p.rect_stroke(vrect, 3.0, Stroke::new(1.0, theme.accent), StrokeKind::Inside);
+        p.rect_stroke(vrect, 3.0, Stroke::new(1.0_f32, theme.accent), StrokeKind::Inside);
 
         let drv = slot.dyn_extra.clamp(0.0, 1.0);
         let sig_norm = ((in_db[0].max(in_db[1]).max(out_db[0]) + 48.0) / 48.0).clamp(0.15, 1.0);
@@ -2734,7 +2734,7 @@ fn render_enhancer_faceplate(
                     curve_r.bottom() - ((y + 1.0) * 0.5) * curve_r.height(),
                 ));
             }
-            p.add(Shape::line(pts, Stroke::new(1.8, theme.accent)));
+            p.add(Shape::line(pts, Stroke::new(1.8_f32, theme.accent)));
             p.text(
                 Pos2::new(vrect.right() - 8.0, vrect.center().y),
                 Align2::RIGHT_CENTER,
@@ -2759,7 +2759,7 @@ fn render_enhancer_faceplate(
                     plot.bottom() - shaped.clamp(0.0, 1.0) * plot.height(),
                 ));
             }
-            p.add(Shape::line(pts, Stroke::new(2.0, theme.accent)));
+            p.add(Shape::line(pts, Stroke::new(2.0_f32, theme.accent)));
             p.text(
                 Pos2::new(vrect.right() - 8.0, vrect.top() + 9.0),
                 Align2::RIGHT_CENTER,
@@ -2787,7 +2787,7 @@ fn render_enhancer_faceplate(
             let bal_x = c.x + (slot.dyn_knee_or_bias - 0.5) * plot.width() * 0.35;
             p.line_segment(
                 [Pos2::new(c.x - half_span, c.y), Pos2::new(c.x + half_span, c.y)],
-                Stroke::new(3.5, theme.accent),
+                Stroke::new(3.5_f32, theme.accent),
             );
             p.circle_filled(Pos2::new(bal_x, c.y), 4.5, Color32::from_rgb(245, 200, 75));
             p.text(

@@ -3,6 +3,8 @@ pub mod bus;
 pub mod channel;
 pub mod fx;
 pub mod meters;
+pub mod midi;
+pub mod osc;
 pub mod patchbay;
 pub mod routing;
 pub mod scene;
@@ -22,8 +24,10 @@ pub use fx::{
     ISO_31_BANDS_HZ,
 };
 pub use meters::MeterSnapshot;
+pub use midi::{apply_x32_midi, MidiMessage};
+pub use osc::{apply_x32_osc, decode_osc, encode_osc, OscApplyResult, OscArg, OscMessage};
 pub use patchbay::{
-    Cable, CableColor, CableKind, JackId, ListenPoint, MicType, PatchbayState,
+    Cable, CableColor, CableKind, JackId, ListenPoint, MicType, PatchInputSource, PatchbayState,
 };
 pub use routing::{
     AuxInRemap, InputBlockSource, MonitorConfig, MonitorSource, OscillatorType, OutputAssignment,
@@ -31,7 +35,8 @@ pub use routing::{
     UsbRecConfig, UsbRecSource, XlrOutBlockSource,
 };
 pub use scene::{
-    initialize_console, ChannelPreset, ChannelSafes, ParameterSafes, RecallSafes, Scene, ShowFile,
+    initialize_console, ChannelPreset, ChannelSafes, ParameterSafes, RecallSafes, Scene,
+    ShowAudioManifest, ShowAudioStemEntry, ShowFile,
 };
 
 /// Global preferences controlling which parameter groups synchronize across stereo-linked channels (X32 Manual p. 51).
@@ -795,5 +800,97 @@ mod tests {
         assert!((live.mix_buses[0].fader - 0.90).abs() < 1e-6); // Bus 1 safe
         assert_eq!(live.fx_rack.slots[2].fx_type, FxType::VintageRoom); // FX 3 safe
         assert!(scene.skip);
+    }
+
+    #[test]
+    fn s16_patchbay_aes50_and_live_in_validation() {
+        let mut pb = PatchbayState::default();
+        pb.quick_patch_with_s16();
+        assert_eq!(pb.s16_connected_port(), Some(0));
+        assert_eq!(
+            pb.input_source_for_s16_in(0),
+            Some(PatchInputSource::StageStem(16))
+        );
+        assert_eq!(
+            pb.input_source_for_s16_in(15),
+            Some(PatchInputSource::StageStem(31))
+        );
+        // Live audio interface input patches cleanly via XLR into Local In or S16 In
+        assert!(pb
+            .connect(JackId::LiveAudioIn(0), JackId::X32LocalIn(0), CableColor::Red)
+            .is_ok());
+        assert_eq!(pb.input_source_for_local_in(0), Some(PatchInputSource::LiveIn(0)));
+        assert_eq!(pb.stage_stem_for_local_in(0), None);
+        // AES50 cannot connect into XLR
+        assert!(pb
+            .connect(JackId::S16Aes50A, JackId::X32LocalIn(1), CableColor::Blue)
+            .is_err());
+    }
+
+    #[test]
+    fn osc_roundtrip_and_x32_address_mapping() {
+        let mut state = ConsoleState::default();
+        let scenes = Vec::new();
+
+        // Codec roundtrip
+        let msg = OscMessage::new("/ch/01/mix/fader", vec![OscArg::Float(0.75)]);
+        let bytes = encode_osc(&msg);
+        let decoded = decode_osc(&bytes).expect("OSC decode must succeed");
+        assert_eq!(decoded, msg);
+
+        // /xinfo discovery
+        let r = apply_x32_osc(&mut state, &scenes, &OscMessage::new("/xinfo", vec![]));
+        assert!(!r.console_changed);
+        assert_eq!(r.reply.as_ref().unwrap().address, "/xinfo");
+
+        // Set & query fader / mute / bus / dca / mute group
+        let r = apply_x32_osc(&mut state, &scenes, &msg);
+        assert!(r.console_changed);
+        assert!((state.channels[0].fader - 0.75).abs() < 1e-5);
+        let q = apply_x32_osc(&mut state, &scenes, &OscMessage::new("/ch/01/mix/fader", vec![]));
+        assert_eq!(q.reply.unwrap().first_float(), Some(0.75));
+
+        apply_x32_osc(&mut state, &scenes, &OscMessage::new("/ch/01/mix/on", vec![OscArg::Int(0)]));
+        assert!(state.channels[0].mute);
+
+        apply_x32_osc(&mut state, &scenes, &OscMessage::new("/bus/01/mix/fader", vec![OscArg::Float(0.5)]));
+        assert!((state.mix_buses[0].fader - 0.5).abs() < 1e-5);
+
+        apply_x32_osc(&mut state, &scenes, &OscMessage::new("/dca/1/fader", vec![OscArg::Float(0.6)]));
+        assert!((state.dcas[0].fader - 0.6).abs() < 1e-5);
+
+        apply_x32_osc(&mut state, &scenes, &OscMessage::new("/config/mute/1", vec![OscArg::Int(1)]));
+        assert!(state.mute_groups[0].active);
+    }
+
+    #[test]
+    fn midi_cc_and_program_change_control_console() {
+        let mut state = ConsoleState::default();
+        let mut saved = state.clone();
+        saved.channels[2].fader = 0.88;
+        let scenes = vec![Scene {
+            name: "Scene 1".to_string(),
+            notes: String::new(),
+            skip: false,
+            state: Box::new(saved),
+        }];
+
+        assert!(apply_x32_midi(&mut state, &scenes, MidiMessage::cc(1, 0, 127)));
+        assert!((state.channels[0].fader - 1.0).abs() < 1e-4);
+
+        assert!(apply_x32_midi(&mut state, &scenes, MidiMessage::cc(2, 0, 127)));
+        assert!(state.channels[0].mute);
+
+        assert!(apply_x32_midi(&mut state, &scenes, MidiMessage::cc(3, 0, 127)));
+        assert!((state.channels[0].pan - 1.0).abs() < 1e-4);
+
+        assert!(apply_x32_midi(&mut state, &scenes, MidiMessage::cc(1, 70, 64)));
+        assert!((state.main_bus.lr_fader - (64.0 / 127.0)).abs() < 1e-4);
+
+        assert!(apply_x32_midi(&mut state, &scenes, MidiMessage::cc(1, 72, 0)));
+        assert!(state.dcas[0].fader < 1e-4);
+
+        assert!(apply_x32_midi(&mut state, &scenes, MidiMessage::program_change(1, 0)));
+        assert!((state.channels[2].fader - 0.88).abs() < 1e-4);
     }
 }

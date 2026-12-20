@@ -5,6 +5,7 @@ use x32_core::{
     EqBand, EqMode, FxType, MeterSnapshot, Scene, ScribbleStrip, SelectedStrip, SendTapPoint,
 };
 
+use crate::remote::RemoteController;
 use crate::views::tft_screen::{render_tft_section, HomeSubTab, TftMainPage, TftUiState};
 use crate::widgets::{
     channel_status_leds, gr_meter_vertical, led_button, level_meter_vertical, motorized_fader,
@@ -35,6 +36,19 @@ impl LeftFaderLayer {
         (Self::Bus1_8, "BUS 1-8"),
         (Self::Bus9_16, "BUS9-16"),
     ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ch1_8 => "CH 1-8",
+            Self::Ch9_16 => "CH9-16",
+            Self::Ch17_24 => "CH17-24",
+            Self::Ch25_32 => "CH25-32",
+            Self::AuxUsb => "AUX/USB",
+            Self::FxRtn => "FX RTN",
+            Self::Bus1_8 => "BUS 1-8",
+            Self::Bus9_16 => "BUS9-16",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +57,7 @@ pub enum RightFaderLayer {
     Bus1_8,
     Bus9_16,
     MatrixMainC,
+    LeftMirror(LeftFaderLayer),
 }
 
 impl RightFaderLayer {
@@ -52,6 +67,14 @@ impl RightFaderLayer {
         (Self::Bus9_16, "BUS9-16"),
         (Self::MatrixMainC, "MTX/M/C"),
     ];
+
+    pub fn from_left(layer: LeftFaderLayer) -> Self {
+        match layer {
+            LeftFaderLayer::Bus1_8 => Self::Bus1_8,
+            LeftFaderLayer::Bus9_16 => Self::Bus9_16,
+            other => Self::LeftMirror(other),
+        }
+    }
 }
 
 pub struct ConsoleUiState {
@@ -86,9 +109,11 @@ pub fn render_console_view(
     ui_state: &mut ConsoleUiState,
     scenes: &mut Vec<Scene>,
     usb_recorder: &UsbRecorder,
+    remote: &mut RemoteController,
     is_playing: bool,
 ) -> bool {
     let mut changed = false;
+    let prev_selected = console.selected;
     let full_rect = ui.available_rect_before_wrap();
     ui.allocate_rect(full_rect, egui::Sense::hover());
 
@@ -148,6 +173,7 @@ pub fn render_console_view(
             &mut ui_state.tft,
             scenes,
             usb_recorder,
+            remote,
             tft_rect,
         );
     });
@@ -204,7 +230,15 @@ pub fn render_console_view(
 
     ui.scope_builder(UiBuilder::new().max_rect(right_rect), |ui| {
         ui.set_clip_rect(right_rect);
-        changed |= render_right_fader_bank(ui, console, meters, ui_state, right_rect, sof_is_ch_to_bus);
+        changed |= render_right_fader_bank(
+            ui,
+            console,
+            meters,
+            ui_state,
+            right_rect,
+            sof_is_bus_to_ch,
+            sof_is_ch_to_bus,
+        );
     });
 
     ui.scope_builder(UiBuilder::new().max_rect(far_right_rect), |ui| {
@@ -214,6 +248,9 @@ pub fn render_console_view(
 
     if changed {
         console.sync_stereo_links_from(console.selected);
+    }
+    if console.selected != prev_selected {
+        changed = true;
     }
 
     changed
@@ -1028,28 +1065,48 @@ fn render_left_fader_bank(
         );
     }
 
+    let shift_held = ui.input(|i| i.modifiers.shift);
     ui.scope_builder(UiBuilder::new().max_rect(layer_rect), |ui| {
         ui.set_clip_rect(layer_rect);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0_f32;
-            ui.label(
-                RichText::new("INPUTS")
-                    .size(8.0_f32)
-                    .color(Color32::from_rgb(175, 182, 194)),
-            );
+            let hdr_txt = if shift_held { "-> RECHTS" } else { "INPUTS" };
+            let hdr_col = if shift_held {
+                Color32::from_rgb(245, 190, 60)
+            } else {
+                Color32::from_rgb(175, 182, 194)
+            };
+            ui.label(RichText::new(hdr_txt).size(8.0_f32).color(hdr_col));
             let btn_h = ((layer_rect.height() - 30.0_f32) / 8.0_f32).clamp(16.0_f32, 26.0_f32);
             for (layer, label) in LeftFaderLayer::ALL {
+                let is_left = ui_state.left_layer == layer;
+                let is_right_mirror =
+                    matches!(ui_state.right_layer, RightFaderLayer::LeftMirror(l) if l == layer);
+                let active = is_left || is_right_mirror;
+                let led_col = if is_left && is_right_mirror {
+                    LedColor::Cyan
+                } else if is_right_mirror {
+                    LedColor::Amber
+                } else {
+                    LedColor::Green
+                };
                 if led_button(
                     ui,
                     label,
-                    ui_state.left_layer == layer,
-                    LedColor::Green,
+                    active,
+                    led_col,
                     Vec2::new(layer_w - 2.0_f32, btn_h),
                     false,
                 )
+                .on_hover_text("Klick: Linke Fader-Bank\nShift + Klick: Auf rechte Fader-Bank legen")
                 .clicked()
                 {
-                    ui_state.left_layer = layer;
+                    if shift_held {
+                        ui_state.right_layer = RightFaderLayer::from_left(layer);
+                        ui_state.tft.geq_on_faders_slot = None;
+                    } else {
+                        ui_state.left_layer = layer;
+                    }
                 }
             }
         });
@@ -1078,6 +1135,7 @@ fn render_left_fader_bank(
                 s_rect,
                 fader_h,
                 sof_bus_to_ch,
+                "L",
             );
         });
     }
@@ -1154,6 +1212,7 @@ fn render_left_fader_strip(
     s_rect: Rect,
     fader_h: f32,
     sof_bus_to_ch: bool,
+    bank_salt: &str,
 ) -> bool {
     let mut changed = false;
     let active_bus = console.active_bus_for_sends;
@@ -1228,7 +1287,7 @@ fn render_left_fader_strip(
                             ui,
                             &mut console.channels[ch_idx].sends[active_bus],
                             meters.ch_pre_db[ch_idx],
-                            ("left_send", ch_idx, active_bus),
+                            (bank_salt, "send", ch_idx, active_bus),
                             btn_w,
                             meter_w,
                             fader_w,
@@ -1245,7 +1304,7 @@ fn render_left_fader_strip(
                             level_meter_vertical(ui, meters.ch_pre_db[ch_idx], meter_w, fader_h);
                             changed |= motorized_fader(
                                 ui,
-                                ("left_ch", slot),
+                                (bank_salt, "ch", slot),
                                 &mut console.channels[ch_idx].fader,
                                 fader_w,
                                 fader_h,
@@ -1257,7 +1316,7 @@ fn render_left_fader_strip(
                 LeftFaderLayer::AuxUsb => {
                     let selected = console.selected == SelectedStrip::Aux(slot);
                     if led_button(ui, "SEL", selected, LedColor::Green, Vec2::new(btn_w, 16.0_f32), false).clicked() {
-                        console.selected = SelectedStrip::Aux(slot);
+                        console.select_strip(SelectedStrip::Aux(slot));
                     }
                     if led_button(ui, "SOLO", console.aux_channels[slot].solo, LedColor::Yellow, Vec2::new(btn_w, 14.0_f32), false).clicked() {
                         console.aux_channels[slot].solo = !console.aux_channels[slot].solo;
@@ -1280,14 +1339,14 @@ fn render_left_fader_strip(
                     )
                     .clicked()
                     {
-                        console.selected = SelectedStrip::Aux(slot);
+                        console.select_strip(SelectedStrip::Aux(slot));
                     }
                     if sof_bus_to_ch {
                         changed |= render_send_fader_body(
                             ui,
                             &mut console.aux_channels[slot].sends[active_bus],
                             meters.aux_db[slot],
-                            ("left_aux_send", slot, active_bus),
+                            (bank_salt, "aux_send", slot, active_bus),
                             btn_w,
                             meter_w,
                             fader_w,
@@ -1303,7 +1362,7 @@ fn render_left_fader_strip(
                             level_meter_vertical(ui, meters.aux_db[slot], meter_w, fader_h);
                             changed |= motorized_fader(
                                 ui,
-                                ("left_aux", slot),
+                                (bank_salt, "aux", slot),
                                 &mut console.aux_channels[slot].fader,
                                 fader_w,
                                 fader_h,
@@ -1319,7 +1378,7 @@ fn render_left_fader_strip(
                     let selected = console.selected == SelectedStrip::FxReturn(fx_idx);
 
                     if led_button(ui, "SEL", selected, LedColor::Green, Vec2::new(btn_w, 16.0_f32), false).clicked() {
-                        console.selected = SelectedStrip::FxReturn(fx_idx);
+                        console.select_strip(SelectedStrip::FxReturn(fx_idx));
                     }
                     if led_button(ui, "SOLO", console.fx_returns[fx_idx].solo, LedColor::Yellow, Vec2::new(btn_w, 14.0_f32), false).clicked() {
                         console.fx_returns[fx_idx].solo = !console.fx_returns[fx_idx].solo;
@@ -1345,14 +1404,14 @@ fn render_left_fader_strip(
                     )
                     .clicked()
                     {
-                        console.selected = SelectedStrip::FxReturn(fx_idx);
+                        console.select_strip(SelectedStrip::FxReturn(fx_idx));
                     }
                     if sof_bus_to_ch && active_bus < 12 {
                         changed |= render_send_fader_body(
                             ui,
                             &mut console.fx_returns[fx_idx].sends[active_bus],
                             meter_db,
-                            ("left_fx_send", fx_idx, active_bus),
+                            (bank_salt, "fx_send", fx_idx, active_bus),
                             btn_w,
                             meter_w,
                             fader_w,
@@ -1368,7 +1427,7 @@ fn render_left_fader_strip(
                             level_meter_vertical(ui, meter_db, meter_w, fader_h);
                             changed |= motorized_fader(
                                 ui,
-                                ("left_fx_lr", fx_idx, is_right),
+                                (bank_salt, "fx_lr", fx_idx, is_right),
                                 &mut console.fx_returns[fx_idx].fader,
                                 fader_w,
                                 fader_h,
@@ -1384,7 +1443,7 @@ fn render_left_fader_strip(
                         console,
                         meters,
                         base + slot,
-                        ("left_bus", slot),
+                        (bank_salt, "bus", slot),
                         btn_w,
                         meter_w,
                         fader_w,
@@ -1484,6 +1543,7 @@ fn render_center_buses_column(
                 .clicked()
                 {
                     ui_state.right_layer = layer;
+                    ui_state.tft.geq_on_faders_slot = None;
                 }
             }
         });
@@ -1497,28 +1557,35 @@ fn render_right_fader_bank(
     meters: &MeterSnapshot,
     ui_state: &mut ConsoleUiState,
     rect: Rect,
+    sof_bus_to_ch: bool,
     sof_ch_to_bus: bool,
 ) -> bool {
     let mut changed = false;
+    let mirrored_left = match ui_state.right_layer {
+        RightFaderLayer::LeftMirror(l) => Some(l),
+        _ => None,
+    };
+    let is_geq_on_faders = ui_state.tft.geq_on_faders_slot.is_some();
+    let sof_active_here = (sof_ch_to_bus && mirrored_left.is_none())
+        || (sof_bus_to_ch && mirrored_left.is_some());
+
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 6.0_f32, Color32::from_rgb(38, 41, 46));
-    p.rect_stroke(
-        rect,
-        6.0_f32,
-        Stroke::new(
-            if sof_ch_to_bus { 2.0_f32 } else { 1.5_f32 },
-            if sof_ch_to_bus {
-                Color32::from_rgb(245, 175, 45)
-            } else {
-                Color32::from_rgb(60, 64, 72)
-            },
-        ),
-        StrokeKind::Inside,
-    );
+    let (stroke_w, stroke_col) = if sof_active_here {
+        (2.0_f32, Color32::from_rgb(245, 175, 45))
+    } else if mirrored_left.is_some() {
+        (1.5_f32, Color32::from_rgb(210, 155, 55))
+    } else {
+        (1.5_f32, Color32::from_rgb(60, 64, 72))
+    };
+    p.rect_stroke(rect, 6.0_f32, Stroke::new(stroke_w, stroke_col), StrokeKind::Inside);
 
     let inner = rect.shrink(5.0_f32);
-    let is_geq_on_faders = ui_state.tft.geq_on_faders_slot.is_some();
-    let banner_h = if sof_ch_to_bus || is_geq_on_faders { 18.0_f32 } else { 0.0_f32 };
+    let banner_h = if is_geq_on_faders || (sof_ch_to_bus && mirrored_left.is_none()) || mirrored_left.is_some() {
+        18.0_f32
+    } else {
+        0.0_f32
+    };
     let strips_rect = Rect::from_min_max(
         Pos2::new(inner.left(), inner.top() + banner_h),
         inner.max,
@@ -1553,6 +1620,36 @@ fn render_right_fader_bank(
                 }
             });
         });
+    } else if let Some(left_layer) = mirrored_left {
+        let b_rect = Rect::from_min_size(inner.min, Vec2::new(strips_rect.width(), 16.0_f32));
+        let (bg, fg, txt) = if sof_bus_to_ch {
+            (
+                Color32::from_rgb(72, 46, 14),
+                Color32::from_rgb(250, 200, 70),
+                format!(
+                    "SOF -> B{:02} | RECHTE BANK: {}",
+                    console.active_bus_for_sends + 1,
+                    left_layer.label()
+                ),
+            )
+        } else {
+            (
+                Color32::from_rgb(56, 44, 22),
+                Color32::from_rgb(245, 200, 95),
+                format!("RECHTE BANK: {} (Shift+Klick)", left_layer.label()),
+            )
+        };
+        p.rect_filled(b_rect, 2.0_f32, bg);
+        ui.scope_builder(UiBuilder::new().max_rect(b_rect.shrink2(Vec2::new(4.0_f32, 0.0_f32))), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(txt).monospace().size(8.5_f32).color(fg));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("↩ BUS").clicked() {
+                        ui_state.right_layer = RightFaderLayer::Bus1_8;
+                    }
+                });
+            });
+        });
     } else if sof_ch_to_bus {
         let (_, src_name, _) = strip_header_meta(console);
         let b_rect = Rect::from_min_size(inner.min, Vec2::new(strips_rect.width(), 14.0_f32));
@@ -1578,6 +1675,25 @@ fn render_right_fader_bank(
             ),
             Vec2::new(strip_w, strips_rect.height()),
         );
+        if ui_state.tft.geq_on_faders_slot.is_none() {
+            if let Some(left_layer) = mirrored_left {
+                ui.scope_builder(UiBuilder::new().max_rect(s_rect), |ui| {
+                    ui.set_clip_rect(s_rect);
+                    changed |= render_left_fader_strip(
+                        ui,
+                        console,
+                        meters,
+                        left_layer,
+                        slot,
+                        s_rect,
+                        fader_h,
+                        sof_bus_to_ch,
+                        "R",
+                    );
+                });
+                continue;
+            }
+        }
         let sp = ui.painter_at(s_rect);
         sp.rect_filled(s_rect, 4.0_f32, Color32::from_rgb(46, 49, 55));
         sp.rect_stroke(
@@ -1727,7 +1843,7 @@ fn render_right_fader_bank(
                             }
                             channel_status_leds(ui, meters.matrix_db[slot], 0.0_f32, 0.0_f32, btn_w);
                             if scribble_strip_ex(ui, &console.matrices[slot].scribble, &format!("Mtx {}", slot + 1), 0, 0, selected, btn_w).clicked() {
-                                console.selected = SelectedStrip::Matrix(slot);
+                                console.select_strip(SelectedStrip::Matrix(slot));
                             }
                             if led_button(ui, "MUTE", console.matrices[slot].mute, LedColor::Red, Vec2::new(btn_w, 16.0_f32), false).clicked() {
                                 console.matrices[slot].mute = !console.matrices[slot].mute;
@@ -1757,7 +1873,7 @@ fn render_right_fader_bank(
                             }
                             channel_status_leds(ui, meters.main_mc_db, 0.0_f32, 0.0_f32, btn_w);
                             if scribble_strip_ex(ui, &console.main_bus.mc_scribble, "Mono/C", 0, 0, selected, btn_w).clicked() {
-                                console.selected = SelectedStrip::MainMc;
+                                console.select_strip(SelectedStrip::MainMc);
                             }
                             if led_button(ui, "MUTE", console.main_bus.mc_mute, LedColor::Red, Vec2::new(btn_w, 16.0_f32), false).clicked() {
                                 console.main_bus.mc_mute = !console.main_bus.mc_mute;
@@ -1779,6 +1895,7 @@ fn render_right_fader_bank(
                             ui.label(RichText::new("-").color(Color32::DARK_GRAY));
                         }
                     }
+                    RightFaderLayer::LeftMirror(_) => {}
                 }
             });
         });
@@ -1840,7 +1957,7 @@ fn render_right_fader_bank(
                 m_btn_w,
             );
             if scribble_strip_ex(ui, &console.main_bus.lr_scribble, "MASTER", 0, 0, selected, m_btn_w).clicked() {
-                console.selected = SelectedStrip::MainLr;
+                console.select_strip(SelectedStrip::MainLr);
             }
             if led_button(ui, "MUTE", console.main_bus.lr_mute, LedColor::Red, Vec2::new(m_btn_w, 15.0_f32), false).clicked() {
                 console.main_bus.lr_mute = !console.main_bus.lr_mute;
@@ -2499,7 +2616,7 @@ fn render_channel_to_bus_strip(
     let selected_bus = console.selected == SelectedStrip::MixBus(b_idx);
 
     if led_button(ui, "SEL", selected_bus, LedColor::Green, Vec2::new(btn_w, 16.0_f32), false).clicked() {
-        console.selected = SelectedStrip::MixBus(b_idx);
+        console.select_strip(SelectedStrip::MixBus(b_idx));
         console.active_bus_for_sends = b_idx;
         changed = true;
     }
@@ -2509,22 +2626,26 @@ fn render_channel_to_bus_strip(
     }
     channel_status_leds(ui, meters.bus_db[b_idx], 0.0_f32, meters.bus_comp_gr_db[b_idx], btn_w);
 
-    let (src_tag, send_mut): (String, Option<&mut BusSend>) = match console.selected {
-        SelectedStrip::Input(i) => (format!("C{:02}->B{}", i + 1, b_idx + 1), Some(&mut console.channels[i].sends[b_idx])),
-        SelectedStrip::Aux(i) => (format!("A{}->B{}", i + 1, b_idx + 1), Some(&mut console.aux_channels[i].sends[b_idx])),
-        SelectedStrip::FxReturn(i) if b_idx < 12 => (
-            format!("F{}->B{}", i + 1, b_idx + 1),
-            Some(&mut console.fx_returns[i].sends[b_idx]),
-        ),
-        _ => (format!("Bus {:02}", b_idx + 1), None),
+    let src_tag = match console.selected {
+        SelectedStrip::Input(i) => format!("C{:02}->B{}", i + 1, b_idx + 1),
+        SelectedStrip::Aux(i) => format!("A{}->B{}", i + 1, b_idx + 1),
+        SelectedStrip::FxReturn(i) if b_idx < 12 => format!("F{}->B{}", i + 1, b_idx + 1),
+        _ => format!("Bus {:02}", b_idx + 1),
     };
 
     let bus_scribble = console.mix_buses[b_idx].scribble.clone();
     if scribble_strip_ex(ui, &bus_scribble, &src_tag, 0, 0, selected_bus, btn_w).clicked() {
-        console.selected = SelectedStrip::MixBus(b_idx);
+        console.select_strip(SelectedStrip::MixBus(b_idx));
         console.active_bus_for_sends = b_idx;
         changed = true;
     }
+
+    let send_mut: Option<&mut BusSend> = match console.selected {
+        SelectedStrip::Input(i) => Some(&mut console.channels[i].sends[b_idx]),
+        SelectedStrip::Aux(i) => Some(&mut console.aux_channels[i].sends[b_idx]),
+        SelectedStrip::FxReturn(i) if b_idx < 12 => Some(&mut console.fx_returns[i].sends[b_idx]),
+        _ => None,
+    };
 
     if let Some(send) = send_mut {
         let db = fader_to_db(send.level);

@@ -57,7 +57,7 @@ pub fn render_tutor_panel(
     if all_complete {
         egui::Frame::new()
             .fill(Color32::from_rgb(25, 65, 38))
-            .stroke(Stroke::new(1.0, Color32::from_rgb(65, 205, 110)))
+            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(65, 205, 110)))
             .corner_radius(4.0)
             .inner_margin(8.0)
             .show(ui, |ui| {
@@ -100,7 +100,7 @@ pub fn render_tutor_panel(
 
                 egui::Frame::new()
                     .fill(bg)
-                    .stroke(Stroke::new(1.2, border))
+                    .stroke(Stroke::new(1.2_f32, border))
                     .corner_radius(4.0)
                     .inner_margin(8.0)
                     .show(ui, |ui| {

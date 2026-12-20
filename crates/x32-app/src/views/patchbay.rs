@@ -4,9 +4,13 @@ use egui::{
     epaint::CubicBezierShape, Color32, ComboBox, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
     Ui, UiBuilder, Vec2,
 };
-use x32_core::{CableColor, CableKind, JackId, ListenPoint, MeterSnapshot, MicType, PatchbayState};
+use x32_audio::LiveAudioInput;
+use x32_core::{
+    CableColor, CableKind, ConsoleState, InputBlockSource, JackId, ListenPoint, MeterSnapshot,
+    MicType, PatchbayState,
+};
 
-use crate::widgets::x32_compact_bar;
+use crate::widgets::{level_meter_vertical, x32_compact_bar};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PatchbayMode {
@@ -39,8 +43,10 @@ impl Default for PatchbayUiState {
 /// Renders the non-piling, truly resizable Virtual Patchbay (Visual Cables or Compact Patch Matrix).
 pub fn render_patchbay_view(
     ui: &mut Ui,
+    console: &mut ConsoleState,
     patchbay: &mut PatchbayState,
     meters: &MeterSnapshot,
+    live_input: &LiveAudioInput,
     ui_state: &mut PatchbayUiState,
 ) -> bool {
     let mut changed = false;
@@ -76,7 +82,7 @@ pub fn render_patchbay_view(
                 let btn = egui::Button::new(" ")
                     .fill(Color32::from_rgb(r, g, b))
                     .stroke(if active {
-                        Stroke::new(2.0, Color32::WHITE)
+                        Stroke::new(2.0_f32, Color32::WHITE)
                     } else {
                         Stroke::NONE
                     })
@@ -90,6 +96,19 @@ pub fn render_patchbay_view(
 
         if ui.button("Standard-Verkabelung").clicked() {
             patchbay.quick_patch_default();
+            ui_state.last_error = None;
+            ui_state.selected_jack = None;
+            changed = true;
+        }
+        if ui
+            .button("+ S16 Stagebox (32 Ch)")
+            .on_hover_text("Verbindet virtuelle Behringer S16 via AES50-A (Stems 17-32 -> Ch 17-32)")
+            .clicked()
+        {
+            patchbay.quick_patch_with_s16();
+            console.routing.input_blocks[2] = InputBlockSource::Aes50A1_8;
+            console.routing.input_blocks[3] = InputBlockSource::Aes50A9_16;
+            ui_state.show_stems_17_32 = true;
             ui_state.last_error = None;
             ui_state.selected_jack = None;
             changed = true;
@@ -140,14 +159,78 @@ pub fn render_patchbay_view(
         );
     }
 
-    ui.add_space(4.0);
+    ui.add_space(4.0_f32);
+
+    // Compact Live Audio Interface Input Control Bar
+    egui::Frame::new()
+        .fill(Color32::from_rgb(20, 26, 34))
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(48, 66, 90)))
+        .corner_radius(5.0_f32)
+        .inner_margin(6.0_f32)
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let running = live_input.is_running();
+                ui.label(
+                    RichText::new("LIVE AUDIO INPUT (Mikrofon / Interface):")
+                        .strong()
+                        .size(10.0_f32)
+                        .color(Color32::from_rgb(100, 200, 245)),
+                );
+                if ui
+                    .button(if running { "■ Live-Input Stop" } else { "● Live-Input Start" })
+                    .clicked()
+                {
+                    if running {
+                        live_input.stop();
+                    } else if let Err(e) = live_input.start() {
+                        ui_state.last_error = Some(e);
+                    }
+                }
+                let mut gain_db = live_input.gain_db();
+                if x32_compact_bar(
+                    ui,
+                    "Trim",
+                    &mut gain_db,
+                    -24.0_f32,
+                    24.0_f32,
+                    0.0_f32,
+                    "dB",
+                    Color32::from_rgb(245, 175, 45),
+                    true,
+                    95.0_f32,
+                )
+                .changed()
+                {
+                    live_input.set_gain_db(gain_db);
+                }
+                let [ll, lr] = live_input.level_db();
+                level_meter_vertical(ui, ll, 8.0_f32, 18.0_f32);
+                level_meter_vertical(ui, lr, 8.0_f32, 18.0_f32);
+                let s16_lbl = match patchbay.s16_connected_port() {
+                    Some(0) => "S16: AES50-A LINK OK",
+                    Some(1) => "S16: AES50-B LINK OK",
+                    _ => "S16: Nicht verbunden",
+                };
+                ui.label(
+                    RichText::new(format!("| {} | {s16_lbl}", live_input.status()))
+                        .size(9.5_f32)
+                        .color(if running {
+                            Color32::from_rgb(80, 225, 130)
+                        } else {
+                            Color32::from_rgb(165, 175, 190)
+                        }),
+                );
+            });
+        });
+
+    ui.add_space(4.0_f32);
 
     match ui_state.mode {
         PatchbayMode::CompactMatrix => {
             changed |= render_compact_matrix(ui, patchbay, meters, avail_w);
         }
         PatchbayMode::VisualCables => {
-            changed |= render_visual_cables(ui, patchbay, meters, ui_state, avail_w);
+            changed |= render_visual_cables(ui, patchbay, meters, live_input, ui_state, avail_w);
         }
     }
 
@@ -170,7 +253,7 @@ fn render_compact_matrix(
                 // Left column: Stage Stems -> X32 Local In 1..16
                 egui::Frame::new()
                     .fill(Color32::from_rgb(24, 30, 38))
-                    .stroke(Stroke::new(1.2, Color32::from_rgb(50, 62, 78)))
+                    .stroke(Stroke::new(1.2_f32, Color32::from_rgb(50, 62, 78)))
                     .corner_radius(6.0)
                     .inner_margin(8.0)
                     .show(ui, |ui| {
@@ -269,7 +352,7 @@ fn render_compact_matrix(
                 // Right column: X32 Outputs -> PA / Wedges + X-USB Card
                 egui::Frame::new()
                     .fill(Color32::from_rgb(24, 30, 38))
-                    .stroke(Stroke::new(1.2, Color32::from_rgb(55, 85, 65)))
+                    .stroke(Stroke::new(1.2_f32, Color32::from_rgb(55, 85, 65)))
                     .corner_radius(6.0)
                     .inner_margin(8.0)
                     .show(ui, |ui| {
@@ -368,10 +451,10 @@ fn render_compact_matrix(
                             });
                         }
 
-                        ui.add_space(10.0);
+                        ui.add_space(10.0_f32);
                         ui.separator();
                         ui.label(
-                            RichText::new("DIGITAL-VERBINDUNG (X-USB CARD)")
+                            RichText::new("DIGITAL-VERBINDUNG (X-USB CARD & S16 AES50)")
                                 .strong()
                                 .color(Color32::from_rgb(130, 195, 250)),
                         );
@@ -391,6 +474,22 @@ fn render_compact_matrix(
                             }
                             changed = true;
                         }
+                        let mut s16_a = patchbay.s16_connected_port() == Some(0);
+                        if ui
+                            .checkbox(&mut s16_a, "S16 Stagebox <-> X32 AES50-A (Cat5e)")
+                            .changed()
+                        {
+                            if s16_a {
+                                let _ = patchbay.connect(
+                                    JackId::S16Aes50A,
+                                    JackId::X32Aes50(0),
+                                    CableColor::Blue,
+                                );
+                            } else {
+                                patchbay.disconnect_jack(JackId::X32Aes50(0));
+                            }
+                            changed = true;
+                        }
                     });
             });
         });
@@ -402,6 +501,7 @@ fn render_visual_cables(
     ui: &mut Ui,
     patchbay: &mut PatchbayState,
     meters: &MeterSnapshot,
+    live_input: &LiveAudioInput,
     ui_state: &mut PatchbayUiState,
     avail_w: f32,
 ) -> bool {
@@ -582,27 +682,30 @@ fn render_visual_cables(
                 ui.add_space(4.0);
 
                 // Row 3: PC 32-Track USB | X32 X-USB | AES50 A | AES50 B | Monitor L | Monitor R (6 exact equal columns)
-                ui.label(RichText::new("DIGITAL & MONITOR I/O (USB / AES50 / MONITOR TRS)").size(9.0).color(Color32::GRAY));
-                let r3_h = 46.0;
+                ui.label(RichText::new("DIGITAL & MONITOR I/O (USB / AES50 / MONITOR / LIVE IN)").size(9.0_f32).color(Color32::GRAY));
+                let r3_h = 46.0_f32;
                 let (r3_rect, _) = ui.allocate_exact_size(Vec2::new(inner_w, r3_h), Sense::hover());
-                let c6_w = inner_w / 6.0;
+                let c8_w = inner_w / 8.0_f32;
+                let [live_l, live_r] = live_input.level_db();
                 let digital_jacks = [
                     (JackId::MultitrackUsbOut, "PC USB Out", meters.stage_stem_db[0]),
-                    (JackId::X32UsbCard, "X32 X-USB", -120.0),
-                    (JackId::X32Aes50(0), "AES50 A", -120.0),
-                    (JackId::X32Aes50(1), "AES50 B", -120.0),
+                    (JackId::X32UsbCard, "X32 X-USB", -120.0_f32),
+                    (JackId::X32Aes50(0), "AES50 A", -120.0_f32),
+                    (JackId::X32Aes50(1), "AES50 B", -120.0_f32),
                     (JackId::X32MonitorOut(0), "Monitor L", meters.solo_lr_db[0]),
                     (JackId::X32MonitorOut(1), "Monitor R", meters.solo_lr_db[1]),
+                    (JackId::LiveAudioIn(0), "Live In 1", live_l),
+                    (JackId::LiveAudioIn(1), "Live In 2", live_r),
                 ];
                 for (col, (jack, lbl, db)) in digital_jacks.into_iter().enumerate() {
                     let c_rect = Rect::from_min_size(
-                        Pos2::new(r3_rect.left() + col as f32 * c6_w, r3_rect.top()),
-                        Vec2::new(c6_w, r3_h),
+                        Pos2::new(r3_rect.left() + col as f32 * c8_w, r3_rect.top()),
+                        Vec2::new(c8_w, r3_h),
                     );
                     ui.scope_builder(UiBuilder::new().max_rect(c_rect), |ui| {
                         ui.set_clip_rect(c_rect);
                         ui.vertical_centered(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
+                            ui.spacing_mut().item_spacing.y = 1.0_f32;
                             draw_jack(
                                 ui,
                                 jack,
@@ -613,11 +716,116 @@ fn render_visual_cables(
                                 &mut hovered_jack,
                                 &mut changed,
                             );
-                            ui.label(RichText::new(lbl).size(8.5));
+                            ui.label(RichText::new(lbl).size(8.5_f32));
                         });
                     });
                 }
             });
+
+            ui.add_space(12.0_f32);
+
+            // 2b) VIRTUAL BEHRINGER S16 STAGEBOX (AES50 Cat5e + 16 XLR In + 8 XLR Out)
+            let s16_linked = patchbay.s16_connected_port().is_some();
+            draw_panel_box(
+                ui,
+                panel_w,
+                Color32::from_rgb(20, 26, 30),
+                if s16_linked {
+                    Color32::from_rgb(65, 200, 115)
+                } else {
+                    Color32::from_rgb(62, 68, 78)
+                },
+                |ui, inner_w| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("BEHRINGER S16 STAGEBOX (16 IN / 8 OUT — AES50)")
+                                .strong()
+                                .size(10.5_f32)
+                                .color(Color32::from_rgb(120, 215, 250)),
+                        );
+                        ui.label(
+                            RichText::new(if s16_linked { "● SYNC OK" } else { "○ NO SYNC" })
+                                .size(9.5_f32)
+                                .color(if s16_linked {
+                                    Color32::from_rgb(80, 235, 130)
+                                } else {
+                                    Color32::from_rgb(155, 160, 172)
+                                }),
+                        );
+                    });
+                    let s16_h = 44.0_f32;
+                    let (s16_rect, _) = ui.allocate_exact_size(Vec2::new(inner_w, s16_h), Sense::hover());
+                    let c16_w = inner_w / 16.0_f32;
+                    for i in 0..16 {
+                        let c_rect = Rect::from_min_size(
+                            Pos2::new(s16_rect.left() + i as f32 * c16_w, s16_rect.top()),
+                            Vec2::new(c16_w, s16_h),
+                        );
+                        ui.scope_builder(UiBuilder::new().max_rect(c_rect), |ui| {
+                            ui.set_clip_rect(c_rect);
+                            ui.vertical_centered(|ui| {
+                                ui.spacing_mut().item_spacing.y = 1.0_f32;
+                                draw_jack(
+                                    ui,
+                                    JackId::S16In(i),
+                                    meters.ch_pre_db[16 + i],
+                                    patchbay,
+                                    ui_state,
+                                    &mut jack_positions,
+                                    &mut hovered_jack,
+                                    &mut changed,
+                                );
+                                ui.label(RichText::new(format!("S{}", i + 1)).size(7.5_f32));
+                            });
+                        });
+                    }
+                    let out_h = 42.0_f32;
+                    let (out_rect, _) = ui.allocate_exact_size(Vec2::new(inner_w, out_h), Sense::hover());
+                    let c9_w = inner_w / 9.0_f32;
+                    for i in 0..8 {
+                        let c_rect = Rect::from_min_size(
+                            Pos2::new(out_rect.left() + i as f32 * c9_w, out_rect.top()),
+                            Vec2::new(c9_w, out_h),
+                        );
+                        ui.scope_builder(UiBuilder::new().max_rect(c_rect), |ui| {
+                            ui.set_clip_rect(c_rect);
+                            ui.vertical_centered(|ui| {
+                                draw_jack(
+                                    ui,
+                                    JackId::S16Out(i),
+                                    meters.out16_db[i],
+                                    patchbay,
+                                    ui_state,
+                                    &mut jack_positions,
+                                    &mut hovered_jack,
+                                    &mut changed,
+                                );
+                                ui.label(RichText::new(format!("Out{}", i + 1)).size(8.0_f32));
+                            });
+                        });
+                    }
+                    let a_rect = Rect::from_min_size(
+                        Pos2::new(out_rect.left() + 8.0_f32 * c9_w, out_rect.top()),
+                        Vec2::new(c9_w, out_h),
+                    );
+                    ui.scope_builder(UiBuilder::new().max_rect(a_rect), |ui| {
+                        ui.set_clip_rect(a_rect);
+                        ui.vertical_centered(|ui| {
+                            draw_jack(
+                                ui,
+                                JackId::S16Aes50A,
+                                if s16_linked { -12.0_f32 } else { -120.0_f32 },
+                                patchbay,
+                                ui_state,
+                                &mut jack_positions,
+                                &mut hovered_jack,
+                                &mut changed,
+                            );
+                            ui.label(RichText::new("AES50-A").size(8.0_f32).color(Color32::from_rgb(120, 215, 250)));
+                        });
+                    });
+                },
+            );
 
             ui.add_space(16.0);
 
@@ -739,7 +947,7 @@ fn draw_panel_box(
     let inner_w = (panel_w - 16.0).max(200.0);
     egui::Frame::new()
         .fill(fill)
-        .stroke(Stroke::new(1.5, border))
+        .stroke(Stroke::new(1.5_f32, border))
         .corner_radius(6.0)
         .inner_margin(8.0)
         .show(ui, |ui| {
@@ -836,14 +1044,14 @@ fn draw_jack(
         painter.circle_filled(Pos2::new(rect.right() - 3.0, rect.top() + 3.0), 2.2, sig_col);
 
         if is_selected {
-            painter.circle_stroke(center, 12.5, Stroke::new(2.0, Color32::from_rgb(250, 190, 45)));
+            painter.circle_stroke(center, 12.5, Stroke::new(2.0_f32, Color32::from_rgb(250, 190, 45)));
         } else if response.hovered() {
-            painter.circle_stroke(center, 12.5, Stroke::new(1.5, Color32::WHITE));
+            painter.circle_stroke(center, 12.5, Stroke::new(1.5_f32, Color32::WHITE));
         } else if is_connected {
             painter.rect_stroke(
                 rect,
                 12.5,
-                Stroke::new(1.0, Color32::from_rgb(80, 175, 240)),
+                Stroke::new(1.0_f32, Color32::from_rgb(80, 175, 240)),
                 StrokeKind::Inside,
             );
         }

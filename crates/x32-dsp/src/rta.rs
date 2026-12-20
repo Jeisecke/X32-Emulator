@@ -35,6 +35,13 @@ impl RtaAnalyzer {
         }
     }
 
+    pub fn reset(&mut self) {
+        self.ring.fill(0.0);
+        self.write_idx = 0;
+        self.samples_since_hop = 0;
+        self.bins_db = [-90.0; 31];
+    }
+
     pub fn push_sample(&mut self, sample: f32, sample_rate: f32) {
         self.ring[self.write_idx] = sample;
         self.write_idx = (self.write_idx + 1) % FFT_SIZE;

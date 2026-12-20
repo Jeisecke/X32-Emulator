@@ -462,13 +462,54 @@ impl Scene {
     }
 }
 
-/// Complete Show file containing console scenes and physical patchbay wiring.
+fn default_48k() -> u32 {
+    48_000
+}
+
+fn default_one() -> usize {
+    1
+}
+
+/// Metadata for a single multitrack audio stem embedded in a `.x32show` archive.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShowAudioStemEntry {
+    pub slot: usize,
+    pub name: String,
+    pub archive_path: String,
+    #[serde(default)]
+    pub original_path: Option<String>,
+    #[serde(default = "default_48k")]
+    pub original_sample_rate: u32,
+    #[serde(default = "default_one")]
+    pub original_channels: usize,
+}
+
+/// Embedded audio manifest stored inside `ShowFile` (backward-compatible via `#[serde(default)]`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ShowAudioManifest {
+    #[serde(default)]
+    pub stems: Vec<ShowAudioStemEntry>,
+    #[serde(default)]
+    pub loop_enabled: bool,
+    #[serde(default)]
+    pub loop_start_secs: f32,
+    #[serde(default)]
+    pub loop_end_secs: f32,
+    #[serde(default)]
+    pub usb_playback_archive_path: Option<String>,
+    #[serde(default)]
+    pub usb_playback_name: Option<String>,
+}
+
+/// Complete Show file containing console scenes, physical patchbay wiring, and optional audio manifest.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShowFile {
     pub show_name: String,
     pub current_state: Box<ConsoleState>,
     pub patchbay: PatchbayState,
     pub scenes: Vec<Scene>,
+    #[serde(default)]
+    pub audio: ShowAudioManifest,
 }
 
 impl ShowFile {
@@ -478,6 +519,7 @@ impl ShowFile {
             current_state: Box::new(state),
             patchbay,
             scenes: Vec::new(),
+            audio: ShowAudioManifest::default(),
         }
     }
 

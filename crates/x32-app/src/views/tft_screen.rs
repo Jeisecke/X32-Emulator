@@ -13,9 +13,11 @@ use x32_core::{
 };
 use x32_dsp::{biquad::Biquad, SAMPLE_RATE};
 
+use crate::remote::RemoteController;
 use crate::views::tft_extra::{
     render_assign_page, render_chan_safes_tab, render_dca_groups_setup, render_monitor_page,
-    render_param_safes_tab, render_recorder_page, AssignSubTab, MonitorSubTab, RecorderSubTab,
+    render_param_safes_tab, render_recorder_page, render_remote_setup, AssignSubTab, MonitorSubTab,
+    RecorderSubTab,
 };
 use crate::widgets::{
     discrete_knob_hardware_plain, led_button, level_meter_vertical, rotary_knob_hardware_plain,
@@ -127,15 +129,17 @@ pub enum SetupSubTab {
     Scribble,
     Preamps,
     DcaGroups,
+    Remote,
 }
 
 impl SetupSubTab {
-    pub const ALL: [(Self, &'static str); 5] = [
+    pub const ALL: [(Self, &'static str); 6] = [
         (Self::Global, "global"),
         (Self::Config, "config"),
         (Self::Scribble, "scribble"),
         (Self::Preamps, "preamps"),
         (Self::DcaGroups, "dca grp"),
+        (Self::Remote, "remote"),
     ];
 }
 
@@ -242,6 +246,7 @@ pub struct TftUiState {
     pub fx_preset_name_buf: String,
     pub rta_peak_hold: [f32; 31],
     pub rta_peak_hold_on: bool,
+    pub rta_last_selected: Option<SelectedStrip>,
     pub utility_scope: UtilityCopyScope,
     pub clipboard_bus: Option<MixBus>,
     pub clipboard_mtx: Option<MatrixBus>,
@@ -298,6 +303,7 @@ impl Default for TftUiState {
             fx_preset_name_buf: "FX Preset".to_string(),
             rta_peak_hold: [-90.0_f32; 31],
             rta_peak_hold_on: true,
+            rta_last_selected: None,
             utility_scope: UtilityCopyScope::default(),
             clipboard_bus: None,
             clipboard_mtx: None,
@@ -362,9 +368,15 @@ pub fn render_tft_section(
     tft: &mut TftUiState,
     scenes: &mut Vec<Scene>,
     usb_recorder: &UsbRecorder,
+    remote: &mut RemoteController,
     tft_rect: Rect,
 ) -> bool {
     let mut changed = false;
+
+    if tft.rta_last_selected != Some(console.selected) {
+        tft.rta_peak_hold = [-90.0_f32; 31];
+        tft.rta_last_selected = Some(console.selected);
+    }
 
     let painter = ui.painter_at(tft_rect);
     painter.rect_filled(tft_rect, 6.0_f32, Color32::from_rgb(24, 26, 30));
@@ -445,7 +457,7 @@ pub fn render_tft_section(
                         changed |= render_routing_page(ui, console, tft, iw - 6.0_f32);
                     }
                     TftMainPage::Setup => {
-                        changed |= render_setup_page(ui, console, tft, iw - 6.0_f32);
+                        changed |= render_setup_page(ui, console, tft, scenes, remote, iw - 6.0_f32);
                     }
                     TftMainPage::Library => {
                         changed |= render_library_page(ui, console, tft, iw - 6.0_f32);
@@ -1278,7 +1290,7 @@ fn render_home_page(
                             };
                             egui::Frame::new()
                                 .fill(Color32::from_rgb(16, 24, 38))
-                                .stroke(Stroke::new(1.0, Color32::from_rgb(36, 48, 68)))
+                                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(36, 48, 68)))
                                 .corner_radius(3.0)
                                 .inner_margin(2.0)
                                 .show(ui, |ui| {
@@ -2649,7 +2661,7 @@ fn draw_gate_curve(ui: &mut Ui, gate: &x32_core::GateConfig, in_db: f32, gr_db: 
     p.rect_stroke(
         rect,
         3.0,
-        Stroke::new(1.0, Color32::from_rgb(42, 66, 98)),
+        Stroke::new(1.0_f32, Color32::from_rgb(42, 66, 98)),
         StrokeKind::Inside,
     );
 
@@ -2664,13 +2676,13 @@ fn draw_gate_curve(ui: &mut Ui, gate: &x32_core::GateConfig, in_db: f32, gr_db: 
 
     p.line_segment(
         [db_to_p(-80.0, -80.0), db_to_p(0.0, 0.0)],
-        Stroke::new(1.0, Color32::from_rgb(40, 58, 82)),
+        Stroke::new(1.0_f32, Color32::from_rgb(40, 58, 82)),
     );
 
     let thx = db_to_p(gate.threshold_db, 0.0).x;
     p.line_segment(
         [Pos2::new(thx, rect.top() + 4.0), Pos2::new(thx, rect.bottom() - 4.0)],
-        Stroke::new(1.0, Color32::from_rgb(90, 140, 190)),
+        Stroke::new(1.0_f32, Color32::from_rgb(90, 140, 190)),
     );
 
     let mut pts = Vec::with_capacity(49);
@@ -2711,7 +2723,7 @@ fn draw_gate_curve(ui: &mut Ui, gate: &x32_core::GateConfig, in_db: f32, gr_db: 
     } else {
         Color32::GRAY
     };
-    p.add(egui::Shape::line(pts, Stroke::new(2.0, col)));
+    p.add(egui::Shape::line(pts, Stroke::new(2.0_f32, col)));
 
     let dot_pos = db_to_p(in_db.clamp(-80.0, 0.0), (in_db - gr_db).clamp(-80.0, 0.0));
     p.circle_filled(dot_pos, 3.5, Color32::from_rgb(245, 195, 55));
@@ -2730,7 +2742,7 @@ fn draw_comp_curve(
     p.rect_stroke(
         rect,
         3.0,
-        Stroke::new(1.0, Color32::from_rgb(42, 66, 98)),
+        Stroke::new(1.0_f32, Color32::from_rgb(42, 66, 98)),
         StrokeKind::Inside,
     );
 
@@ -2749,17 +2761,17 @@ fn draw_comp_curve(
         let p_y = db_to_p(0.0, db).y;
         p.line_segment(
             [Pos2::new(p_x, rect.top() + 4.0), Pos2::new(p_x, rect.bottom() - 4.0)],
-            Stroke::new(0.8, Color32::from_rgb(20, 34, 54)),
+            Stroke::new(0.8_f32, Color32::from_rgb(20, 34, 54)),
         );
         p.line_segment(
             [Pos2::new(rect.left() + 4.0, p_y), Pos2::new(rect.right() - 4.0, p_y)],
-            Stroke::new(0.8, Color32::from_rgb(20, 34, 54)),
+            Stroke::new(0.8_f32, Color32::from_rgb(20, 34, 54)),
         );
     }
 
     p.line_segment(
         [db_to_p(-60.0, -60.0), db_to_p(0.0, 0.0)],
-        Stroke::new(1.0, Color32::from_rgb(46, 68, 96)),
+        Stroke::new(1.0_f32, Color32::from_rgb(46, 68, 96)),
     );
 
     let knee_w = dyn_cfg.knee_width_db();
@@ -2777,7 +2789,7 @@ fn draw_comp_curve(
     let thx = db_to_p(dyn_cfg.threshold_db.clamp(-60.0, 0.0), 0.0).x;
     p.line_segment(
         [Pos2::new(thx, rect.top() + 4.0), Pos2::new(thx, rect.bottom() - 4.0)],
-        Stroke::new(1.0, Color32::from_rgb(90, 140, 190)),
+        Stroke::new(1.0_f32, Color32::from_rgb(90, 140, 190)),
     );
 
     let mut pts = Vec::with_capacity(121);
@@ -2791,7 +2803,7 @@ fn draw_comp_curve(
     } else {
         Color32::GRAY
     };
-    p.add(egui::Shape::line(pts, Stroke::new(2.0, col)));
+    p.add(egui::Shape::line(pts, Stroke::new(2.0_f32, col)));
 
     let dot_pos = db_to_p(
         in_db.clamp(-60.0, 0.0),
@@ -2846,7 +2858,7 @@ fn render_eq_graph_with_rta(
     painter.rect_stroke(
         rect,
         4.0,
-        Stroke::new(1.0, Color32::from_rgb(42, 68, 102)),
+        Stroke::new(1.0_f32, Color32::from_rgb(42, 68, 102)),
         StrokeKind::Inside,
     );
 
@@ -2890,7 +2902,7 @@ fn render_eq_graph_with_rta(
         let x = freq_to_x(f);
         painter.line_segment(
             [Pos2::new(x, rect.top() + pad_t), Pos2::new(x, rect.bottom() - pad_b)],
-            Stroke::new(0.8, Color32::from_rgb(20, 34, 54)),
+            Stroke::new(0.8_f32, Color32::from_rgb(20, 34, 54)),
         );
         painter.text(
             Pos2::new(x, rect.bottom() - 6.0),
@@ -2909,7 +2921,7 @@ fn render_eq_graph_with_rta(
         };
         painter.line_segment(
             [Pos2::new(rect.left() + pad_l, y), Pos2::new(rect.right() - pad_r, y)],
-            Stroke::new(if db == 0.0 { 1.1 } else { 0.8 }, col),
+            Stroke::new(if db == 0.0 { 1.1 } else { 0.8_f32 }, col),
         );
         if db == 12.0 || db == 0.0 || db == -12.0 {
             painter.text(
@@ -2924,7 +2936,30 @@ fn render_eq_graph_with_rta(
 
     // Optional live 31-band RTA spectrum (0 = Aus, 1 = Balken, 2 = Spektrum-Kurve)
     let plot_bot = rect.bottom() - pad_b;
-    let plot_h_inner = (plot_bot - (rect.top() + pad_t)).max(20.0);
+    let plot_h_inner = (plot_bot - (rect.top() + pad_t)).max(20.0_f32);
+    if tft.eq_rta_mode != 0 {
+        let src_lbl = if !console.rta_follow_selected {
+            "RTA: AUS (Follow)".to_string()
+        } else {
+            match console.selected {
+                SelectedStrip::Input(i) => format!("RTA: CH {:02}", i + 1),
+                SelectedStrip::Aux(i) => format!("RTA: AUX {}", i + 1),
+                SelectedStrip::FxReturn(i) => format!("RTA: FX{} RTN", i + 1),
+                SelectedStrip::MixBus(i) => format!("RTA: BUS {:02}", i + 1),
+                SelectedStrip::Matrix(i) => format!("RTA: MTX {}", i + 1),
+                SelectedStrip::MainLr => "RTA: MAIN LR".to_string(),
+                SelectedStrip::MainMc => "RTA: MAIN M/C".to_string(),
+                SelectedStrip::Dca(i) => format!("RTA: DCA {}", i + 1),
+            }
+        };
+        painter.text(
+            Pos2::new(rect.right() - pad_r - 2.0_f32, rect.top() + pad_t + 1.0_f32),
+            Align2::RIGHT_TOP,
+            src_lbl,
+            FontId::monospace(8.0_f32),
+            Color32::from_rgba_unmultiplied(110, 225, 245, 200),
+        );
+    }
     if tft.eq_rta_mode == 1 {
         let bar_w = ((rect.width() - pad_l - pad_r) / 31.0).max(2.0);
         for (i, &freq) in ISO_31_BANDS_HZ.iter().enumerate() {
@@ -2971,7 +3006,7 @@ fn render_eq_graph_with_rta(
         }
         painter.add(egui::Shape::line(
             spec_pts,
-            Stroke::new(1.5, Color32::from_rgb(65, 220, 245)),
+            Stroke::new(1.5_f32, Color32::from_rgb(65, 220, 245)),
         ));
     }
 
@@ -3042,7 +3077,7 @@ fn render_eq_graph_with_rta(
     if lc_opt.is_some() {
         painter.add(egui::Shape::line(
             lc_pts,
-            Stroke::new(1.3, Color32::from_rgba_unmultiplied(120, 210, 245, 175)),
+            Stroke::new(1.3_f32, Color32::from_rgba_unmultiplied(120, 210, 245, 175)),
         ));
     }
     if eq_on {
@@ -3053,7 +3088,7 @@ fn render_eq_graph_with_rta(
             painter.add(egui::Shape::line(
                 pts,
                 Stroke::new(
-                    if is_sel { 1.4 } else { 1.0 },
+                    if is_sel { 1.4 } else { 1.0_f32 },
                     Color32::from_rgba_unmultiplied(bc.r(), bc.g(), bc.b(), a),
                 ),
             ));
@@ -3065,7 +3100,7 @@ fn render_eq_graph_with_rta(
     } else {
         Color32::from_rgb(110, 125, 145)
     };
-    painter.add(egui::Shape::line(sum_pts, Stroke::new(2.3, curve_col)));
+    painter.add(egui::Shape::line(sum_pts, Stroke::new(2.3_f32, curve_col)));
 
     for (idx, b) in bands.iter().enumerate() {
         let p = Pos2::new(freq_to_x(b.freq), db_to_y(b.gain_db));
@@ -3075,7 +3110,7 @@ fn render_eq_graph_with_rta(
             painter.circle_stroke(
                 p,
                 8.5,
-                Stroke::new(1.5, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 180)),
+                Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 180)),
             );
         }
         painter.circle_filled(p, if is_sel { 6.5 } else { 5.0 }, col);
@@ -3690,6 +3725,8 @@ fn render_setup_page(
     ui: &mut Ui,
     console: &mut ConsoleState,
     tft: &mut TftUiState,
+    scenes: &[Scene],
+    remote: &mut RemoteController,
     avail_w: f32,
 ) -> bool {
     let mut changed = false;
@@ -4002,6 +4039,9 @@ fn render_setup_page(
         }
         SetupSubTab::DcaGroups => {
             changed |= render_dca_groups_setup(ui, console, avail_w);
+        }
+        SetupSubTab::Remote => {
+            changed |= render_remote_setup(ui, console, scenes, remote);
         }
     }
     changed
@@ -5117,7 +5157,7 @@ fn render_recessed_block(
     let mut changed = false;
     egui::Frame::new()
         .fill(Color32::from_rgb(13, 21, 34))
-        .stroke(Stroke::new(1.0, Color32::from_rgb(38, 60, 90)))
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(38, 60, 90)))
         .corner_radius(3.0)
         .inner_margin(egui::Margin::symmetric(6, 4))
         .show(ui, |ui| {

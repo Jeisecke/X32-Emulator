@@ -917,3 +917,128 @@ pub fn render_chan_safes_tab(ui: &mut Ui, console: &mut ConsoleState) -> bool {
     });
     changed
 }
+
+pub fn render_remote_setup(
+    ui: &mut Ui,
+    console: &mut ConsoleState,
+    scenes: &[x32_core::Scene],
+    remote: &mut crate::remote::RemoteController,
+) -> bool {
+    let mut changed = false;
+    section_box(ui, "OSC SERVER (BEHRINGER X32 PROTOKOLL — UDP) & MIDI CONTROL", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            let osc_on = remote.is_osc_running();
+            ui.label(RichText::new("OSC Port:").size(9.0_f32));
+            let mut port_val = remote.osc_port as i32;
+            if ui
+                .add_enabled(!osc_on, egui::DragValue::new(&mut port_val).range(1024..=65535))
+                .changed()
+            {
+                remote.osc_port = port_val as u16;
+            }
+            if led_button(
+                ui,
+                if osc_on { "OSC STOP" } else { "OSC START" },
+                osc_on,
+                LedColor::Green,
+                Vec2::new(72.0_f32, 20.0_f32),
+                false,
+            )
+            .clicked()
+            {
+                if osc_on {
+                    remote.stop_osc();
+                } else if let Err(e) = remote.start_osc(remote.osc_port) {
+                    remote.osc_status = e;
+                }
+            }
+            ui.label(
+                RichText::new(format!("{} | /xremote: {}", remote.osc_status, remote.xremote_count()))
+                    .size(8.5_f32)
+                    .color(if osc_on {
+                        Color32::from_rgb(80, 225, 130)
+                    } else {
+                        Color32::GRAY
+                    }),
+            );
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.small_button("Test: /xinfo").clicked() {
+                changed |= remote.inject_test_osc(
+                    console,
+                    scenes,
+                    x32_core::OscMessage::new("/xinfo", vec![]),
+                );
+            }
+            if ui.small_button("Test: /ch/01/mix/fader 0.75").clicked() {
+                changed |= remote.inject_test_osc(
+                    console,
+                    scenes,
+                    x32_core::OscMessage::new(
+                        "/ch/01/mix/fader",
+                        vec![x32_core::OscArg::Float(0.75_f32)],
+                    ),
+                );
+            }
+        });
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            let midi_on = remote.midi_running;
+            if led_button(
+                ui,
+                if midi_on { "MIDI STOP" } else { "MIDI START" },
+                midi_on,
+                LedColor::Cyan,
+                Vec2::new(72.0_f32, 20.0_f32),
+                false,
+            )
+            .clicked()
+            {
+                if midi_on {
+                    remote.stop_midi();
+                } else {
+                    let _ = remote.start_midi();
+                }
+            }
+            ui.label(
+                RichText::new(&remote.midi_status)
+                    .size(8.5_f32)
+                    .color(if midi_on {
+                        Color32::from_rgb(90, 210, 245)
+                    } else {
+                        Color32::GRAY
+                    }),
+            );
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.small_button("Test: MIDI Ch1 CC0 = 96").clicked() {
+                changed |= remote.inject_test_midi(
+                    console,
+                    scenes,
+                    x32_core::MidiMessage::cc(1, 0, 96),
+                );
+            }
+            if ui.small_button("Test: MIDI Ch2 CC0 Mute").clicked() {
+                let val = if console.channels[0].mute { 0 } else { 127 };
+                changed |= remote.inject_test_midi(
+                    console,
+                    scenes,
+                    x32_core::MidiMessage::cc(2, 0, val),
+                );
+            }
+            ui.label(
+                RichText::new("Spec: Ch1 CC0-31=Fader, Ch2=Mute, Ch3=Pan, PC=Scene")
+                    .size(8.0_f32)
+                    .color(Color32::GRAY),
+            );
+        });
+        if !remote.log.is_empty() {
+            ui.separator();
+            ui.label(RichText::new("Monitor-Log:").size(8.5_f32).strong());
+            for line in remote.log.iter().rev().take(6) {
+                ui.label(RichText::new(line).monospace().size(8.0_f32).color(Color32::from_rgb(175, 210, 235)));
+            }
+        }
+    });
+    changed
+}

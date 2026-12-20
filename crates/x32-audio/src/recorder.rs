@@ -253,6 +253,26 @@ impl UsbRecorder {
             .unwrap_or_default()
     }
 
+    /// Returns a snapshot of the loaded USB playback track if non-empty.
+    pub fn snapshot_playback(&self) -> Option<(String, Vec<f32>, Vec<f32>)> {
+        let track = self.inner.playback.read().ok()?;
+        if track.left.is_empty() {
+            return None;
+        }
+        Some((track.name.clone(), track.left.clone(), track.right.clone()))
+    }
+
+    /// Replaces the USB playback track buffers and resets playback position.
+    pub fn set_playback_samples(&self, name: String, left: Vec<f32>, right: Vec<f32>) {
+        if let Ok(mut track) = self.inner.playback.write() {
+            track.name = name;
+            track.left = left;
+            track.right = right;
+        }
+        self.inner.play_pos_frames.store(0, Ordering::Release);
+        self.inner.playing.store(false, Ordering::Release);
+    }
+
     pub fn level_db(&self) -> [f32; 2] {
         let l = f32::from_bits(self.inner.peak_l_bits.load(Ordering::Relaxed));
         let r = f32::from_bits(self.inner.peak_r_bits.load(Ordering::Relaxed));

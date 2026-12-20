@@ -5,6 +5,10 @@ Alle wesentlichen Änderungen an diesem Projekt werden gemäß [Semantic Version
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Roadmap-Vollausbau (alle 4 TODOs umgesetzt)**:
+  - **Eingebaute 12-Spur Demo-Band** (`x32-audio/src/demo_band.rs`): Synthetisch generierte, nahtlos loopbare Live-Band (120 BPM, 8 Takte / 16 s @ 48 kHz, `Am – F – C – G`) inkl. Kick, Snare, HiHat, Tom, Stereo-OH, Bass DI, E-Gitarre, Akustikgitarre, Stereo-Rhodes und Lead-Vocal samt `+48V`-, Farben-, Icon- & Fader-Voreinstellung (`Demo-Band`-Button in Top-Bar und Transport).
+  - **Virtuelle Behringer S16 Stagebox & Live-Audio-Input** (`patchbay.rs`, `engine.rs`, `x32-audio/src/live_input.rs`): `JackId::S16In(0..16)`, `S16Out(0..8)`, `S16Aes50A` (AES50-A/B Cat5e Sync & volle 32 Kanäle) sowie `JackId::LiveAudioIn(0..2)` mit lock-freiem macOS CoreAudio HAL / Linux PulseAudio Input-Hook, Trim-Regler & Live-Pegelmetern.
+  - **OSC- & MIDI-Support** (`x32-core/src/osc.rs`, `x32-core/src/midi.rs`, `x32-app/src/remote.rs`): Reiner Rust OSC-1.0-Codec + UDP-Server (X32-Port `10023`, `/xinfo`, `/xremote`, SET/GET) und X32-MIDI-Mapping (Ch 1–3 CC + PC Scene Recall, natives macOS **CoreMIDI**) mit eigenem **`SETUP -> remote`**-Tab inkl. Monitor-Log & Test-Buttons.
 - **Manual-konformer X32-Vollausbau — Phase 1 (Effects-Sektion)**:
   - **40 aktive X32-Effekte + Bypass** (`fx.rs`, `fx_dsp.rs`): 5 fehlende Manual-Algorithmen ergänzt (`ReverseReverb`, `ChorusChamber`, `FlangerChamber`, `DelayChorus`, `DelayFlanger`).
   - **40 maßgeschneiderte 19"-Hardware-Faceplates** (`fx_faceplates.rs` & neues `fx_faceplates_ext.rs`): alle 23 verbleibenden Effekte inkl. Combo-FX, `RotarySpeaker` (Stop/Fast/Accel), `MoodFilter` (7 Wellenformen, 2/4-Pole), `StereoImager`, `StereoExciter` und Dual-A/B `DeEsser` originalgetreu umgesetzt.

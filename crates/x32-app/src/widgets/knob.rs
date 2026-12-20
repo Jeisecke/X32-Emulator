@@ -158,7 +158,7 @@ pub fn x32_dial(
             .collect();
         p.add(Shape::line(
             bg_pts,
-            Stroke::new(3.0, Color32::from_rgb(32, 38, 48)),
+            Stroke::new(3.0_f32, Color32::from_rgb(32, 38, 48)),
         ));
 
         // Active colored arc
@@ -181,15 +181,15 @@ pub fn x32_dial(
                     center + Vec2::new(ang.cos(), ang.sin()) * arc_r
                 })
                 .collect();
-            p.add(Shape::line(fg_pts, Stroke::new(3.0, color)));
+            p.add(Shape::line(fg_pts, Stroke::new(3.0_f32, color)));
         }
 
         // Dial body & crisp pointer
         p.circle_filled(center, radius, Color32::from_rgb(44, 50, 60));
-        p.circle_stroke(center, radius, Stroke::new(1.2, Color32::from_rgb(22, 26, 32)));
+        p.circle_stroke(center, radius, Stroke::new(1.2_f32, Color32::from_rgb(22, 26, 32)));
         let p_in = center + Vec2::new(cur_ang.cos(), cur_ang.sin()) * (radius * 0.22);
         let p_out = center + Vec2::new(cur_ang.cos(), cur_ang.sin()) * (radius * 0.88);
-        p.line_segment([p_in, p_out], Stroke::new(2.0, Color32::from_rgb(238, 244, 250)));
+        p.line_segment([p_in, p_out], Stroke::new(2.0_f32, Color32::from_rgb(238, 244, 250)));
 
         // Bottom recessed digital readout pill
         let pill = Rect::from_min_max(
@@ -200,7 +200,7 @@ pub fn x32_dial(
         p.rect_stroke(
             pill,
             2.0,
-            Stroke::new(0.8, Color32::from_rgb(42, 50, 64)),
+            Stroke::new(0.8_f32, Color32::from_rgb(42, 50, 64)),
             StrokeKind::Inside,
         );
         p.text(
@@ -256,13 +256,13 @@ pub fn x32_mini_fader(
         // Recessed track slot
         let slot = Rect::from_center_size(rect.center(), Vec2::new(4.0, travel));
         p.rect_filled(slot, 1.5, Color32::from_rgb(12, 15, 22));
-        p.rect_stroke(slot, 1.5, Stroke::new(0.8, Color32::from_rgb(38, 44, 56)), StrokeKind::Inside);
+        p.rect_stroke(slot, 1.5, Stroke::new(0.8_f32, Color32::from_rgb(38, 44, 56)), StrokeKind::Inside);
 
         // Unity (0.75) tick mark
         let unity_y = bot_y - 0.75 * travel;
         p.line_segment(
             [Pos2::new(rect.left() + 2.0, unity_y), Pos2::new(rect.right() - 2.0, unity_y)],
-            Stroke::new(1.0, Color32::from_rgb(95, 110, 130)),
+            Stroke::new(1.0_f32, Color32::from_rgb(95, 110, 130)),
         );
 
         // Colored fill bar from bottom
@@ -273,10 +273,10 @@ pub fn x32_mini_fader(
         // Crisp metallic thumb cap
         let cap = Rect::from_center_size(Pos2::new(rect.center().x, cap_y), Vec2::new(width.min(20.0), 8.0));
         p.rect_filled(cap, 1.5, Color32::from_rgb(205, 212, 222));
-        p.rect_stroke(cap, 1.5, Stroke::new(1.0, Color32::from_rgb(28, 32, 40)), StrokeKind::Inside);
+        p.rect_stroke(cap, 1.5, Stroke::new(1.0_f32, Color32::from_rgb(28, 32, 40)), StrokeKind::Inside);
         p.line_segment(
             [Pos2::new(cap.left() + 2.0, cap.center().y), Pos2::new(cap.right() - 2.0, cap.center().y)],
-            Stroke::new(1.0, Color32::from_rgb(20, 24, 30)),
+            Stroke::new(1.0_f32, Color32::from_rgb(20, 24, 30)),
         );
     }
 
@@ -318,12 +318,12 @@ pub fn x32_geq_fader(ui: &mut Ui, value_db: &mut f32, width: f32, height: f32) -
 
         let slot = Rect::from_center_size(rect.center(), Vec2::new(3.5, travel));
         p.rect_filled(slot, 1.5, Color32::from_rgb(12, 15, 22));
-        p.rect_stroke(slot, 1.5, Stroke::new(0.8, Color32::from_rgb(38, 44, 56)), StrokeKind::Inside);
+        p.rect_stroke(slot, 1.5, Stroke::new(0.8_f32, Color32::from_rgb(38, 44, 56)), StrokeKind::Inside);
 
         // 0 dB center notch
         p.line_segment(
             [Pos2::new(rect.left() + 1.0, mid_y), Pos2::new(rect.right() - 1.0, mid_y)],
-            Stroke::new(1.0, Color32::from_rgb(90, 102, 120)),
+            Stroke::new(1.0_f32, Color32::from_rgb(90, 102, 120)),
         );
 
         let norm = ((*value_db + 15.0) / 30.0).clamp(0.0, 1.0);
@@ -344,7 +344,7 @@ pub fn x32_geq_fader(ui: &mut Ui, value_db: &mut f32, width: f32, height: f32) -
 
         let cap = Rect::from_center_size(Pos2::new(rect.center().x, cap_y), Vec2::new(width.min(16.0), 7.0));
         p.rect_filled(cap, 1.5, Color32::from_rgb(200, 208, 218));
-        p.rect_stroke(cap, 1.5, Stroke::new(0.9, Color32::from_rgb(24, 28, 36)), StrokeKind::Inside);
+        p.rect_stroke(cap, 1.5, Stroke::new(0.9_f32, Color32::from_rgb(24, 28, 36)), StrokeKind::Inside);
     }
 
     response.on_hover_text(format!("{:+.1} dB (Doppelklick = 0.0 dB)", *value_db))
@@ -400,10 +400,10 @@ pub fn x32_compact_bar(
             p.rect_filled(fill, 3.0, color.linear_multiply(0.35));
             p.line_segment(
                 [Pos2::new(rect.left() + fill_w, rect.top() + 2.0), Pos2::new(rect.left() + fill_w, rect.bottom() - 2.0)],
-                Stroke::new(1.5, color),
+                Stroke::new(1.5_f32, color),
             );
         }
-        p.rect_stroke(rect, 3.0, Stroke::new(1.0, Color32::from_rgb(48, 56, 70)), StrokeKind::Inside);
+        p.rect_stroke(rect, 3.0, Stroke::new(1.0_f32, Color32::from_rgb(48, 56, 70)), StrokeKind::Inside);
 
         let text = if label.is_empty() {
             val_text.clone()

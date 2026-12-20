@@ -47,11 +47,15 @@ cargo run --release -p x32-app
 3. **Mischen:** Ziehe im Tab **`KONSOLE`** die gewünschten Kanal-Fader hoch, regle Gain/EQ/Kompressor, oder starte rechts den **`LERNMODUS`** für geführte Übungen.
 4. **Abhörpunkt wechseln:** Oben in der Werkzeugleiste kannst du jederzeit zwischen **Main PA (FOH)**, **Kopfhörer (Solo)** und **Stage Wedge 1–4** umschalten.
 
+- **Eingebaute Demo-Band (12 Spuren @ 48 kHz, 120 BPM)**: Ein Klick auf **`Demo-Band`** (in der Top-Bar oder in **`STEMS / TRANSPORT`**) generiert sofort eine nahtlos loopbare 12-Spur-Live-Band (*Kick, Snare, HiHat, Tom, OH L/R, Bass DI, E-Gtr, AcGtr, Rhodes Keys L/R, Lead Vox*, `Am – F – C – G`, 16 s Loop) inkl. passender Scribble-Strip-Namen, Farben, Icons und `+48V` für Kondensatormikrofone.
+- **Virtuelle Behringer S16 Stagebox & Live-Audio-Input**: Im **`PATCHBAY`** lässt sich per **`+ S16 Stagebox (32 Ch)`** eine virtuelle S16 (16 XLR In / 8 XLR Out) über **AES50-A Cat5e** koppeln sowie ein echtes **Mikrofon / Audio-Interface** (`Live In 1/2`, macOS CoreAudio HAL / Linux PulseAudio) direkt auf beliebige Kanäle patchen.
+- **OSC- & MIDI-Support (`SETUP -> remote`)**: Eingebauter **X32-kompatibler OSC-UDP-Server** (Standard-Port `10023` inkl. `/xinfo`, `/xremote`, SET/GET für Kanäle/Busse/Matrizen/Main/DCAs/Mute Groups/Szenen) sowie **MIDI-Steuerung** (natives **CoreMIDI** auf macOS: Ch 1 CC = Fader, Ch 2 CC = Mute, Ch 3 CC = Pan, Ch 1 PC = Scene Recall) samt Live-Monitor-Log und Test-Injektion.
+
 ---
 
-## Roadmap (TODO für zukünftige Versionen)
+## Roadmap (Erledigt)
 
-- [ ] **Eingebaute Demo-Band:** Synthetisch generierte Live-Band-Multitrack-Stems zum sofortigen Losmischen ohne eigene Audiodateien.
-- [ ] **Live-Audio-Interface / Mikrofon-Input:** Direktes Einspeisen realer Soundkarten-/Mikrofonkanäle in das virtuelle Patchbay.
-- [ ] **Virtuelle Behringer S16 Stagebox:** Erweiterung des Patchbays über virtuelle AES50-Cat5e-Kabel für volle 32 physische Mic-Preamps.
-- [ ] **OSC- & MIDI-Support:** Steuerung über X32-Edit, Mixing Station oder Hardware-Faderboxen.
+- [x] **Eingebaute Demo-Band:** Synthetisch generierte 12-Spur-Live-Band (`demo_band.rs`) zum sofortigen Losmischen ohne eigene Audiodateien.
+- [x] **Live-Audio-Interface / Mikrofon-Input:** Direktes Einspeisen realer Soundkarten-/Mikrofonkanäle (`live_input.rs`) in das virtuelle Patchbay (`LiveAudioIn 1/2`).
+- [x] **Virtuelle Behringer S16 Stagebox:** Erweiterung des Patchbays über virtuelle AES50-Cat5e-Kabel (`S16 In 1–16` / `Out 1–8` / `S16 AES50-A`) für volle 32 physische Mic-Preamps.
+- [x] **OSC- & MIDI-Support:** Eingebauter X32-OSC-UDP-Server (`osc.rs`) & MIDI-Control (`midi.rs`, `remote.rs` inkl. nativem macOS CoreMIDI).

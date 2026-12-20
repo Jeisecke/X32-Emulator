@@ -2,14 +2,20 @@ pub mod backend;
 #[cfg(target_os = "macos")]
 pub mod coreaudio;
 pub mod decoder;
+pub mod demo_band;
+pub mod live_input;
 pub mod recorder;
+pub mod show_bundle;
 pub mod transport;
 
 pub use backend::{start_best_audio_backend, AudioBackend, NullAudioBackend, PulseSimpleBackend};
 #[cfg(target_os = "macos")]
 pub use coreaudio::CoreAudioBackend;
 pub use decoder::{load_audio_file, load_multitrack_folder, resample_linear, AudioStem, DecodeError};
+pub use demo_band::{generate_demo_band, DemoStemSpec, DEMO_BPM, DEMO_DURATION_SECS, DEMO_NUM_SAMPLES};
+pub use live_input::LiveAudioInput;
 pub use recorder::UsbRecorder;
+pub use show_bundle::{load_show_file, save_show_file, LoadedShow, SaveShowSummary};
 pub use transport::{MultitrackTransport, TransportAudioProvider};
 
 #[cfg(test)]
@@ -196,5 +202,22 @@ mod tests {
         assert_eq!(stems[0].samples.len(), saved);
         let rms_l = (stems[0].samples.iter().map(|x| x * x).sum::<f32>() / saved as f32).sqrt();
         assert!(rms_l > 0.2, "Left channel RMS too low: {rms_l}");
+    }
+
+    #[test]
+    fn demo_band_generates_12_musical_loopable_stems() {
+        let specs = generate_demo_band();
+        assert_eq!(specs.len(), 12);
+        for spec in &specs {
+            assert_eq!(spec.stem.samples.len(), DEMO_NUM_SAMPLES);
+            assert!(spec.stem.samples.iter().all(|s| s.is_finite()));
+            let rms = (spec.stem.samples.iter().map(|x| x * x).sum::<f32>()
+                / spec.stem.samples.len() as f32)
+                .sqrt();
+            assert!(rms > 0.02, "Demo stem {} RMS too quiet: {rms}", spec.stem.name);
+        }
+        assert_eq!(specs[2].mic_type, x32_core::MicType::Condenser48V); // HiHat
+        assert_eq!(specs[4].mic_type, x32_core::MicType::Condenser48V); // OH_L
+        assert_eq!(specs[8].mic_type, x32_core::MicType::Condenser48V); // AcGtr_R
     }
 }
