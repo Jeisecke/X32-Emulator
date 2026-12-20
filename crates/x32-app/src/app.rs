@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use crossbeam_channel::{bounded, Receiver, Sender};
 use egui::{Color32, ComboBox, RichText, Vec2};
-use x32_audio::{start_best_audio_backend, AudioBackend, MultitrackTransport, UsbRecorder};
+use x32_audio::{
+    start_best_audio_backend, AudioBackend, LiveInputController, MultitrackTransport, UsbRecorder,
+};
 use x32_core::{
     ConsoleCommand, ConsoleState, ListenPoint, MeterSnapshot, PatchbayState, Scene,
     SelectedStrip, ShowFile,
@@ -10,6 +12,7 @@ use x32_core::{
 use x32_dsp::DspEngine;
 use x32_learn::LearningSession;
 
+use crate::remote::RemoteControlServer;
 use crate::views::{
     console::{render_console_view, ConsoleUiState, LeftFaderLayer},
     patchbay::{render_patchbay_view, PatchbayUiState},
@@ -37,11 +40,14 @@ pub struct X32EmulatorApp {
     meter_rx: Receiver<MeterSnapshot>,
     transport: MultitrackTransport,
     usb_recorder: UsbRecorder,
+    live_input: LiveInputController,
     audio_backend: Box<dyn AudioBackend>,
     audio_warning: Option<String>,
 
     active_tab: MainTab,
     tutor_open: bool,
+    remote_open: bool,
+    remote: RemoteControlServer,
     console_ui: ConsoleUiState,
     patchbay_ui: PatchbayUiState,
     transport_ui: TransportUiState,
@@ -57,13 +63,14 @@ impl X32EmulatorApp {
         let patchbay = PatchbayState::default();
         let transport = MultitrackTransport::new();
         let usb_recorder = UsbRecorder::new();
+        let (live_input, live_rx) = LiveInputController::new();
 
         let (cmd_tx, cmd_rx) = bounded::<ConsoleCommand>(128);
         let (meter_tx, meter_rx) = bounded::<MeterSnapshot>(16);
 
         let mut engine = DspEngine::new(console.clone(), patchbay.clone(), cmd_rx, meter_tx);
         engine.set_usb_tape_hook(usb_recorder.audio_hook());
-        let provider = Box::new(transport.provider());
+        let provider = Box::new(transport.provider_with_live_input(Some(live_rx)));
         let (audio_backend, audio_warning) = start_best_audio_backend(engine, provider);
 
         Self {
@@ -76,10 +83,13 @@ impl X32EmulatorApp {
             meter_rx,
             transport,
             usb_recorder,
+            live_input,
             audio_backend,
             audio_warning,
             active_tab: MainTab::Console,
             tutor_open: false,
+            remote_open: false,
+            remote: RemoteControlServer::default(),
             console_ui: ConsoleUiState::default(),
             patchbay_ui: PatchbayUiState::default(),
             transport_ui: TransportUiState::default(),
@@ -272,11 +282,18 @@ impl eframe::App for X32EmulatorApp {
             self.meters = m;
         }
 
+        // Poll incoming OSC UDP & MIDI control messages
+        if self.remote.poll(&mut self.console) {
+            self.sync_console();
+        }
+
         // Adaptive refresh: ~30 FPS when audio/meters are active, ~4 FPS when idle
         let audio_active = self.transport.is_playing()
             || self.transport.is_test_signal()
             || self.usb_recorder.is_recording()
             || self.usb_recorder.is_playing()
+            || self.live_input.is_active()
+            || self.remote.is_any_active()
             || self.console.monitor.osc_on
             || self.meters.main_lr_db[0] > -85.0
             || self.meters.main_lr_db[1] > -85.0
@@ -472,6 +489,24 @@ impl eframe::App for X32EmulatorApp {
                     self.tutor_open = !self.tutor_open;
                 }
 
+                if led_button(
+                    ui,
+                    "OSC / MIDI",
+                    self.remote_open || self.remote.is_any_active(),
+                    if self.remote.is_any_active() {
+                        LedColor::Green
+                    } else {
+                        LedColor::Cyan
+                    },
+                    Vec2::new(90.0, 26.0),
+                    self.remote.is_any_active() && !self.remote_open,
+                )
+                .on_hover_text("Fernsteuerung per X32 OSC (X32-Edit / Mixing Station) & Hardware-MIDI")
+                .clicked()
+                {
+                    self.remote_open = !self.remote_open;
+                }
+
                 if ui.button("Show speichern").clicked() {
                     self.save_show_dialog();
                 }
@@ -566,19 +601,25 @@ impl eframe::App for X32EmulatorApp {
                 }
             }
             MainTab::Patchbay => {
-                if render_patchbay_view(
+                let (pb_changed, con_changed) = render_patchbay_view(
                     ui,
+                    &mut self.console,
                     &mut self.patchbay,
                     &self.meters,
                     &mut self.patchbay_ui,
-                ) {
+                );
+                if pb_changed {
                     self.sync_patchbay();
+                }
+                if con_changed {
+                    self.sync_console();
                 }
             }
             MainTab::Transport => {
                 if render_transport_view(
                     ui,
                     &self.transport,
+                    &mut self.live_input,
                     &mut self.console,
                     &mut self.patchbay,
                     &self.meters,
@@ -589,9 +630,122 @@ impl eframe::App for X32EmulatorApp {
                 }
             }
         });
+
+        if self.remote_open {
+            let mut open = self.remote_open;
+            egui::Window::new("OSC & MIDI Fernsteuerung")
+                .open(&mut open)
+                .default_width(420.0)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new("X32 OSC UDP SERVER (X32-Edit / Mixing Station)")
+                            .strong()
+                            .color(Color32::from_rgb(100, 195, 250)),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label("UDP-Port:");
+                        let mut port_i = self.remote.osc_port as i32;
+                        if ui
+                            .add(egui::DragValue::new(&mut port_i).range(1024..=65535))
+                            .changed()
+                        {
+                            self.remote.osc_port = port_i as u16;
+                        }
+                        let osc_on = self.remote.is_osc_running();
+                        if ui
+                            .button(if osc_on { "OSC Stoppen" } else { "OSC Starten" })
+                            .clicked()
+                        {
+                            if osc_on {
+                                self.remote.stop_osc();
+                            } else {
+                                self.remote.start_osc();
+                            }
+                        }
+                    });
+                    ui.label(
+                        RichText::new(format!("Status: {}", self.remote.osc_status))
+                            .size(10.5)
+                            .color(if self.remote.is_osc_running() {
+                                Color32::from_rgb(80, 225, 130)
+                            } else {
+                                Color32::GRAY
+                            }),
+                    );
+                    ui.label(
+                        RichText::new("Adressen: /xinfo, /ch/01..32/mix/fader|on|pan, /bus/01..16/mix/fader|on, /dca/1..8/fader, /main/st/mix/fader")
+                            .size(9.5)
+                            .color(Color32::GRAY),
+                    );
+
+                    ui.separator();
+                    ui.label(
+                        RichText::new("HARDWARE MIDI CONTROLLER (Linux RawMIDI)")
+                            .strong()
+                            .color(Color32::from_rgb(245, 180, 65)),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button("Neu scannen").clicked() {
+                            self.remote.refresh_midi_devices();
+                        }
+                        let sel_txt = self
+                            .remote
+                            .selected_midi_device
+                            .clone()
+                            .unwrap_or_else(|| "(Kein Gerät)".to_string());
+                        let devs = self.remote.midi_devices.clone();
+                        ComboBox::from_id_salt("midi_dev_combo")
+                            .selected_text(sel_txt)
+                            .show_ui(ui, |ui| {
+                                if devs.is_empty() {
+                                    ui.label("Keine /dev/snd/midi* Geräte gefunden");
+                                }
+                                for d in devs {
+                                    if ui
+                                        .selectable_label(
+                                            self.remote.selected_midi_device.as_deref() == Some(&d),
+                                            &d,
+                                        )
+                                        .clicked()
+                                    {
+                                        self.remote.start_midi(&d);
+                                    }
+                                }
+                            });
+                        if self.remote.is_midi_running() && ui.button("Trennen").clicked() {
+                            self.remote.stop_midi();
+                        }
+                    });
+                    ui.label(
+                        RichText::new(format!("MIDI: {}", self.remote.midi_status))
+                            .size(10.5)
+                            .color(Color32::GRAY),
+                    );
+                    ui.label(
+                        RichText::new("Mapping: Ch1 CC 0-31=CH Fader, CC 32-47=Bus, CC 70=Main | Ch2=Mute | Ch3=Pan")
+                            .size(9.5)
+                            .color(Color32::GRAY),
+                    );
+
+                    ui.separator();
+                    ui.label(RichText::new("Letzte Ereignisse:").strong().size(10.5));
+                    if self.remote.recent_log.is_empty() {
+                        ui.label(RichText::new("(Noch keine Pakete empfangen)").size(9.5).color(Color32::DARK_GRAY));
+                    } else {
+                        for line in &self.remote.recent_log {
+                            ui.label(RichText::new(line).monospace().size(9.5));
+                        }
+                    }
+                });
+            self.remote_open = open;
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.remote.stop_osc();
+        self.remote.stop_midi();
+        self.live_input.stop();
         self.audio_backend.stop();
     }
 }

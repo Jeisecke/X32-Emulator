@@ -13,10 +13,12 @@ Ein nativer **Desktop-Emulator für das Behringer X32 Compact** Digitalmischpult
   - **Ausgebautes 19"-FX-Rack (40 authentische X32-Effekte + Bypass) inkl. 40 maßgeschneiderter Hardware-Frontplatten, Dual-Insert L/R, GEQ on Faders & Effekt-Browser**: Visuelle 8-Slot-Rack-Übersicht (`home`) mit Live-Insert-Patch-Badges und originalgetreue skeuomorphe 19"-Hardware-Faceplates (`FX1..FX8`) für **alle 40 Effekte** — inkl. *Reverse Reverb*, *Chorus + Chamber*, *Flanger + Chamber*, *Delay + Chorus*, *Delay + Flanger*, unabhängigem **`L (A)` / `R (B)` / `ST` Dual-Insert-Routing** (Pre/Post EQ + Konflikt-Warnung & Main-M/C-Insert), **31-Band Dual GEQ & nachbarbandkompensiertem TruEQ 31 mit Master Gain & `GEQ ON FADERS`** (Bank-Paging auf der rechten Fader-Bank), Werkspresets (`Preset ▾`) & deutschen Praxis-Tooltips.
   - **Sends on Fader**, **6 Mute-Gruppen**, **8 DCA-Gruppen (inkl. `SOLO` & `DCA Group AFL`)**, **Per-Channel Source Override**, **Channel Stereo-Link mit Link-Prefs**, **LCR Pan Law**, **Sidechain `Key Solo`**, **Monitor Matrix / Talkback A+B Auto-Dim / Dual-Freq-Oszillator**, **Assign Sets A/B/C**, **kontext-sensitives `UTILITY` (selektives Copy/Paste)**, **Clear Solo**, **Channel Presets** und **Show/Szenen-Speicher (JSON)**.
 - **Virtuelles Kabel-Patchbay & Rückseite**:
-  - Kabel per Drag & Drop oder Klick-zu-Klick zwischen **Bühnen-Stems / PC-Multitrack-USB**, der **X32 Compact Rückseite** (`Local In 1..16`, `Aux In 1..6`, `XLR Out 1..8`, `Monitor L/R`, `X-USB Card`, `AES50 A/B`) und **PA / 4 Bühnenmonitoren (Wedges)** ziehen.
+  - Kabel per Drag & Drop oder Klick-zu-Klick zwischen **Bühnen-Stems / Live-Mikrofon-In / PC-Multitrack-USB**, der **X32 Compact Rückseite** (`Local In 1..16`, `Aux In 1..6`, `XLR Out 1..8`, `Monitor L/R`, `X-USB Card`, `AES50 A/B`), der **virtuellen Behringer S16 Stagebox** (`S16 In 1..16`, `S16 Out 1..8`, `S16 AES50 A` per Cat5e für volle 32 Mic-Preamps) und **PA / 4 Bühnenmonitoren (Wedges)** ziehen.
   - Realistisches `+48V`-Verhalten für Kondensatormikrofone, umschaltbarer **Hörpunkt** (`Main PA`, `Kopfhörer Solo`, `Stage Wedge 1..4`) und **Feedback-Simulator** zum Üben von Monitor-EQ-Notches.
-- **Multitrack-Player (WAV, MP3, FLAC)**:
-  - Einzelne Spuren oder komplette Stem-Ordner über den nativen Dateidialog laden; automatisches Resampling auf **48.000 Hz** und synchroner Transport (Play, Pause, Stop, Loop, Scrubbing) + eingebautes 4-Spur-Testsignal.
+- **Multitrack-Player, Demo-Band & Live-Audio-Input**:
+  - Einzelne Spuren oder komplette Stem-Ordner (WAV, MP3, FLAC) über den nativen Dateidialog laden; automatisches Resampling auf **48.000 Hz** und synchroner Transport (Play, Pause, Stop, Loop, Scrubbing) + **eingebaute 9-Spur-Demo-Band** (*Kick, Snare, HiHat, OH L/R, Bass, E-Gitarre, Keys EP, Lead Vox*) + **Live-Audio-Interface / Mikrofon-Input** über PipeWire/PulseAudio (`PA_STREAM_RECORD`) + 4-Spur-Testsignal.
+- **OSC- & MIDI-Fernsteuerung**:
+  - Eingebauter **X32-kompatibler OSC-UDP-Server** (Port `10023` für *X32-Edit*, *Mixing Station* etc.) sowie **Linux-RawMIDI-Unterstützung** (`/dev/snd/midi*`) für Hardware-Faderboxen.
 - **Interaktiver Lernmodus**:
   - 6 praxisnahe Live-Mixing-Missionen (*Kabel & Signalfluss*, *Gain Staging & +48V*, *Gate/EQ/Kompressor*, *Monitor-Mix mit Sends on Fader*, *FX-Routing*, *Virtueller Soundcheck & DCA*) mit automatischer Echtzeit-Überprüfung.
 
@@ -49,9 +51,9 @@ cargo run --release -p x32-app
 
 ---
 
-## Roadmap (TODO für zukünftige Versionen)
+## Roadmap (Abgeschlossen für v0.1.0)
 
-- [ ] **Eingebaute Demo-Band:** Synthetisch generierte Live-Band-Multitrack-Stems zum sofortigen Losmischen ohne eigene Audiodateien.
-- [ ] **Live-Audio-Interface / Mikrofon-Input:** Direktes Einspeisen realer Soundkarten-/Mikrofonkanäle in das virtuelle Patchbay.
-- [ ] **Virtuelle Behringer S16 Stagebox:** Erweiterung des Patchbays über virtuelle AES50-Cat5e-Kabel für volle 32 physische Mic-Preamps.
-- [ ] **OSC- & MIDI-Support:** Steuerung über X32-Edit, Mixing Station oder Hardware-Faderboxen.
+- [x] **Eingebaute Demo-Band:** Synthetisch generierte 9-Spur-Live-Band (*Kick, Snare, HiHat, OH L/R, Bass, E-Gitarre, Keys EP, Lead Vox*) zum sofortigen Losmischen ohne eigene Audiodateien.
+- [x] **Live-Audio-Interface / Mikrofon-Input:** Direktes Einspeisen realer Soundkarten-/Mikrofonkanäle (`PA_STREAM_RECORD`) in das virtuelle Patchbay.
+- [x] **Virtuelle Behringer S16 Stagebox:** Erweiterung des Patchbays über virtuelle AES50-Cat5e-Kabel für volle 32 physische Mic-Preamps (`S16 In 1–16`, `S16 Out 1–8`).
+- [x] **OSC- & MIDI-Support:** Steuerung über X32-kompatiblen OSC-UDP-Server (`10023`, z. B. X32-Edit / Mixing Station) sowie Linux RawMIDI (`/dev/snd/midi*`) für Hardware-Faderboxen.

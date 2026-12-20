@@ -2,6 +2,8 @@ pub mod backend;
 #[cfg(target_os = "macos")]
 pub mod coreaudio;
 pub mod decoder;
+pub mod demo_band;
+pub mod live_input;
 pub mod recorder;
 pub mod transport;
 
@@ -9,6 +11,8 @@ pub use backend::{start_best_audio_backend, AudioBackend, NullAudioBackend, Puls
 #[cfg(target_os = "macos")]
 pub use coreaudio::CoreAudioBackend;
 pub use decoder::{load_audio_file, load_multitrack_folder, resample_linear, AudioStem, DecodeError};
+pub use demo_band::{generate_demo_band, DemoBandTrack};
+pub use live_input::LiveInputController;
 pub use recorder::UsbRecorder;
 pub use transport::{MultitrackTransport, TransportAudioProvider};
 
@@ -196,5 +200,17 @@ mod tests {
         assert_eq!(stems[0].samples.len(), saved);
         let rms_l = (stems[0].samples.iter().map(|x| x * x).sum::<f32>() / saved as f32).sqrt();
         assert!(rms_l > 0.2, "Left channel RMS too low: {rms_l}");
+    }
+
+    #[test]
+    fn demo_band_generates_9_finite_audible_stems() {
+        let tracks = generate_demo_band();
+        assert_eq!(tracks.len(), 9);
+        for t in &tracks {
+            assert_eq!(t.stem.samples.len(), 16 * 48_000);
+            assert!(t.stem.samples.iter().all(|s| s.is_finite()));
+            let peak = t.stem.samples.iter().fold(0.0_f32, |m, &s| m.max(s.abs()));
+            assert!(peak > 0.05, "Demo-Band Track {} zu leise (peak={peak})", t.stem.name);
+        }
     }
 }

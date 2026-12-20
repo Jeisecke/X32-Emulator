@@ -949,6 +949,51 @@ mod tests {
     }
 
     #[test]
+    fn s16_stagebox_aes50_routes_channels_17_32_and_outputs() {
+        let mut console = ConsoleState::default();
+        console.routing.input_blocks[2] = InputBlockSource::Aes50A1_8;
+        console.routing.input_blocks[3] = InputBlockSource::Aes50A9_16;
+        console.channels[16].fader = 0.75; // Ch 17 (S16 In 1)
+
+        // Without AES50 cable, Ch 17 must be silent
+        let mut patchbay = PatchbayState::default();
+        let _ = patchbay.connect(JackId::StageStemOut(16), JackId::S16In(0), CableColor::Green);
+        let (_cmd_tx, cmd_rx) = bounded(16);
+        let (m_tx, _m_rx) = bounded(16);
+        let mut engine_unlinked = DspEngine::new(console.clone(), patchbay.clone(), cmd_rx, m_tx);
+        let mut prov = SineProvider::new(520.0, 0.4, 1 << 16); // Stem 17 (index 16)
+        let (l_off, _) = run_blocks(&mut engine_unlinked, &mut prov, 4);
+        assert!(rms(&l_off) < 1e-5, "S16 must be silent without AES50 Cat5e link");
+
+        // With AES50 A link, Ch 17 passes to Main PA
+        patchbay.quick_patch_with_s16();
+        let (_cmd_tx2, cmd_rx2) = bounded(16);
+        let (m_tx2, _m_rx2) = bounded(16);
+        let mut engine_linked = DspEngine::new(console, patchbay, cmd_rx2, m_tx2);
+        let (l_on, _) = run_blocks(&mut engine_linked, &mut prov, 4);
+        assert!(rms(&l_on) > 0.1, "S16 In 1 over AES50 A must reach Main PA");
+    }
+
+    struct LiveTestProvider {
+        phase: f32,
+    }
+    impl MultitrackFrameProvider for LiveTestProvider {
+        fn fill_stage_block(&mut self, stems: &mut [[f32; BLOCK_SIZE]; 32]) {
+            for ch in stems.iter_mut() {
+                ch.fill(0.0);
+            }
+        }
+        fn fill_live_input_block(&mut self, live: &mut [[f32; BLOCK_SIZE]; 2]) {
+            for s in 0..BLOCK_SIZE {
+                self.phase += 2.0 * std::f32::consts::PI * 330.0 / SAMPLE_RATE;
+                let v = 0.4 * self.phase.sin();
+                live[0][s] = v;
+                live[1][s] = v;
+            }
+        }
+    }
+
+    #[test]
     fn phase1_dual_insert_left_right_isolation_and_trueq_comp() {
         let mut wd_proc = fx_dsp::FxSlotProcessor::new(SAMPLE_RATE);
         let mut wd_slot = x32_core::FxSlot::default_for_slot(4);
@@ -1095,5 +1140,21 @@ mod tests {
         let rms_dimmed = rms(&l);
         assert!(rms_dimmed < rms_before * 0.2, "Talkback auto-dim must attenuate monitor ({rms_dimmed} vs {rms_before})");
         assert!(engine.last_meters().bus_db[2] > -40.0, "Talkback A must inject into MixBus 3");
+    }
+
+    #[test]
+    fn live_audio_input_patches_into_local_channel() {
+        let mut console = ConsoleState::default();
+        console.channels[14].fader = 0.75; // Ch 15 = Local In 15
+
+        let mut patchbay = PatchbayState::default();
+        patchbay.quick_patch_live_mic();
+
+        let (_cmd_tx, cmd_rx) = bounded(16);
+        let (m_tx, _m_rx) = bounded(16);
+        let mut engine = DspEngine::new(console, patchbay, cmd_rx, m_tx);
+        let mut prov = LiveTestProvider { phase: 0.0 };
+        let (l, _) = run_blocks(&mut engine, &mut prov, 4);
+        assert!(rms(&l) > 0.1, "LiveAudioIn(0) patched to Local In 15 must reach Main PA");
     }
 }

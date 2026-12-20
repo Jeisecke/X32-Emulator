@@ -1,8 +1,11 @@
 use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
-use x32_audio::{load_audio_file, load_multitrack_folder, MultitrackTransport};
-use x32_core::{ConsoleState, MeterSnapshot, PatchbayState};
+use x32_audio::{
+    generate_demo_band, load_audio_file, load_multitrack_folder, LiveInputController,
+    MultitrackTransport,
+};
+use x32_core::{ConsoleState, MeterSnapshot, MicType, PatchbayState};
 
-use crate::widgets::{led_button, LedColor};
+use crate::widgets::{led_button, level_meter_vertical, LedColor};
 
 fn format_time_mmss(secs: f32) -> String {
     let s = secs.max(0.0_f32);
@@ -242,10 +245,11 @@ impl Default for TransportUiState {
     }
 }
 
-/// Renders the Multitrack Stem Loader & Synchronized Transport view.
+/// Renders the Multitrack Stem Loader, Demo-Band Generator, Live-Input & Synchronized Transport view.
 pub fn render_transport_view(
     ui: &mut Ui,
     transport: &MultitrackTransport,
+    live_input: &mut LiveInputController,
     console: &mut ConsoleState,
     patchbay: &mut PatchbayState,
     meters: &MeterSnapshot,
@@ -392,6 +396,41 @@ pub fn render_transport_view(
                     transport.clear_all();
                     sync_labels_from_transport(transport, console, patchbay, ui_state.sync_channel_names);
                     ui_state.status_msg = Some("Alle Stems entfernt.".to_string());
+                    changed = true;
+                }
+
+                ui.separator();
+
+                if led_button(
+                    ui,
+                    "🎸 Demo-Band laden (9 Stems)",
+                    false,
+                    LedColor::Amber,
+                    Vec2::new(198.0, 26.0),
+                    false,
+                )
+                .on_hover_text("Erzeugt eine komplette 9-Spur Live-Band (Kick, Snare, HiHat, OH L/R, Bass, E-Gitarre, Keys, Lead Vox) zum sofortigen Losmischen")
+                .clicked()
+                {
+                    let tracks = generate_demo_band();
+                    let count = tracks.len();
+                    transport.clear_all();
+                    transport.set_test_signal(false);
+                    for (idx, tr) in tracks.into_iter().enumerate() {
+                        patchbay.stage_stem_labels[idx] = tr.stem.name.clone();
+                        patchbay.stage_mic_types[idx] = tr.mic_type;
+                        console.channels[idx].scribble.name = tr.scribble_name.to_string();
+                        console.channels[idx].scribble.color = tr.color;
+                        console.channels[idx].preamp.phantom_48v = tr.mic_type == MicType::Condenser48V;
+                        console.channels[idx].fader = tr.default_fader;
+                        console.channels[idx].pan = tr.default_pan;
+                        transport.set_stem(idx, tr.stem);
+                    }
+                    transport.set_loop(true);
+                    transport.set_playing(true);
+                    ui_state.status_msg = Some(format!(
+                        "Demo-Band ({count} Stems, 120 BPM Loop) geladen & gestartet!"
+                    ));
                     changed = true;
                 }
             });
@@ -566,6 +605,57 @@ pub fn render_transport_view(
                     RichText::new(format!("(Länge: {:.1} s)", (loop_b - loop_a).max(0.0_f32)))
                         .size(10.5_f32)
                         .color(Color32::from_rgb(165, 178, 196)),
+                );
+            });
+
+            ui.separator();
+
+            // Live Audio Interface / Microphone Input
+            ui.horizontal_wrapped(|ui| {
+                let live_on = live_input.is_active();
+                if led_button(
+                    ui,
+                    if live_on { "🎙 LIVE INPUT: AN" } else { "🎙 LIVE INPUT: AUS" },
+                    live_on,
+                    LedColor::Green,
+                    Vec2::new(150.0, 26.0),
+                    false,
+                )
+                .on_hover_text("Öffnet den Standard-Mikrofon-/Audio-Interface-Eingang über PipeWire/PulseAudio (48 kHz Stereo)")
+                .clicked()
+                {
+                    if live_on {
+                        live_input.stop();
+                        ui_state.status_msg = Some("Live-Audio-Input gestoppt.".to_string());
+                    } else {
+                        match live_input.start() {
+                            Ok(()) => {
+                                ui_state.status_msg = Some("Live-Audio-Input aktiv (Patchbar in Patchbay / Ch 15-16).".to_string());
+                            }
+                            Err(e) => {
+                                ui_state.status_msg = Some(format!("Live-Input Fehler: {e}"));
+                            }
+                        }
+                    }
+                }
+
+                ui.label("L:");
+                level_meter_vertical(ui, meters.live_in_db[0], 9.0, 22.0);
+                ui.label("R:");
+                level_meter_vertical(ui, meters.live_in_db[1], 9.0, 22.0);
+
+                if ui.button("Quick-Patch → Ch 15/16").clicked() {
+                    patchbay.quick_patch_live_mic();
+                    console.channels[14].scribble.name = "Live In L".to_string();
+                    console.channels[15].scribble.name = "Live In R".to_string();
+                    ui_state.status_msg = Some("Live Mic/Line L/R auf Local In 15/16 gepatcht.".to_string());
+                    changed = true;
+                }
+
+                ui.label(
+                    RichText::new(live_input.status_text())
+                        .size(10.5)
+                        .color(Color32::GRAY),
                 );
             });
         });

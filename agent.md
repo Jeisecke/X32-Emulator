@@ -19,9 +19,11 @@ X32-Emulator/
     │       ├── bus.rs          # MixBus (16), MatrixBus (6), MainBus (LR + M/C), DcaGroup (8), MuteGroup (6)
     │       ├── fx.rs           # FxRack (8 Slots), FxCategory, 36 FxType-Varianten (35 FX + Bypass) inkl. Hardware-FX-Parametern, ISO_31_BANDS_HZ
     │       ├── routing.rs      # InputBlockSource, OutputBlockSource, XlrOutBlockSource, Out 1-16, P16, AES50, Monitor/Osc
-    │       ├── patchbay.rs     # JackId, Cable, CableKind, MicType, PatchbayState, ListenPoint
+    │       ├── patchbay.rs     # JackId (inkl. S16 Stagebox & LiveAudioIn), Cable, CableKind, MicType, PatchbayState, ListenPoint
+    │       ├── osc.rs          # OSC 1.0 Binär-Codec & X32-Adress-Handler (/xinfo, /ch, /bus, /dca, /main, /fxrtn, Solo)
+    │       ├── midi.rs         # Stateful RawMIDI Stream-Parser (Running Status) & X32-CC-Mapping (Fader/Mute/Pan)
     │       ├── scene.rs        # Scene, RecallSafes, ShowFile (JSON), ChannelPreset, initialize_console()
-    │       └── meters.rs       # MeterSnapshot (Peak/GR-Pegel, Live-FX-I/O & GR-Meter, 31-Band RTA)
+    │       └── meters.rs       # MeterSnapshot (Peak/GR-Pegel, Live-FX-I/O & GR-Meter, Live-In-Pegel, 31-Band RTA)
     ├── x32-dsp/                # Lock-free 48 kHz Echtzeit-DSP-Engine
     │   ├── Cargo.toml
     │   └── src/
@@ -36,7 +38,10 @@ X32-Emulator/
     │   └── src/
     │       ├── lib.rs          # Re-Exports & WAV-Decoder-/Resampling-Tests
     │       ├── decoder.rs      # symphonia WAV/MP3/FLAC Decoder + 48 kHz Linear-Resampler
-    │       ├── transport.rs    # MultitrackTransport & lock-free TransportAudioProvider + Testsignal
+    │       ├── demo_band.rs    # Synthetischer 9-Spur-Live-Band-Generator (Kick..Lead Vox, 120 BPM Loop)
+    │       ├── live_input.rs   # PipeWire/PulseAudio Live-Mikrofon-/Interface-Aufnahme (PA_STREAM_RECORD)
+    │       ├── recorder.rs     # USB 2-Track Stereo WAV Recorder & Tape Deck (Aux 7/8)
+    │       ├── transport.rs    # MultitrackTransport & lock-free TransportAudioProvider (inkl. Live-In & Testsignal)
     │       ├── coreaudio.rs    # Natives macOS CoreAudio-Backend (AudioToolbox / DefaultOutput AudioUnit)
     │       └── backend.rs      # AudioBackend Trait, CoreAudio/PulseSimple Dispatch, NullAudioBackend
     ├── x32-learn/              # Interaktiver Lernmodus & Live-Validierung
@@ -48,7 +53,8 @@ X32-Emulator/
         ├── Cargo.toml
         └── src/
             ├── main.rs         # Desktop-Einstiegspunkt (eframe NativeOptions)
-            ├── app.rs          # X32EmulatorApp (Top-Bar, Hörpunkt, Audio/DSP-Sync, Show Save/Load)
+            ├── app.rs          # X32EmulatorApp (Top-Bar, Hörpunkt, OSC/MIDI-Fenster, Audio/DSP-Sync, Show Save/Load)
+            ├── remote.rs       # RemoteControlServer (non-blocking UDP OSC Server & Linux RawMIDI Reader)
             ├── widgets/
             │   ├── mod.rs
             │   ├── fader.rs    # 100mm Motorfader mit dB-Skala, 3D-Kappe, Live-Drag-HUD & Doppelklick-Unity

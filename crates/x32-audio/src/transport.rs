@@ -4,6 +4,7 @@ use std::sync::{
     Arc, RwLock,
 };
 
+use crossbeam_channel::Receiver;
 use x32_dsp::{MultitrackFrameProvider, BLOCK_SIZE, SAMPLE_RATE};
 
 use crate::decoder::AudioStem;
@@ -67,6 +68,13 @@ impl MultitrackTransport {
     }
 
     pub fn provider(&self) -> TransportAudioProvider {
+        self.provider_with_live_input(None)
+    }
+
+    pub fn provider_with_live_input(
+        &self,
+        live_rx: Option<Receiver<([f32; BLOCK_SIZE], [f32; BLOCK_SIZE])>>,
+    ) -> TransportAudioProvider {
         TransportAudioProvider {
             rack: Arc::clone(&self.rack),
             playing: Arc::clone(&self.playing),
@@ -76,6 +84,7 @@ impl MultitrackTransport {
             loop_start_samples: Arc::clone(&self.loop_start_samples),
             loop_end_samples: Arc::clone(&self.loop_end_samples),
             test_phase: [0.0; 4],
+            live_rx,
         }
     }
 
@@ -270,9 +279,22 @@ pub struct TransportAudioProvider {
     loop_start_samples: Arc<AtomicU64>,
     loop_end_samples: Arc<AtomicU64>,
     test_phase: [f32; 4],
+    live_rx: Option<Receiver<([f32; BLOCK_SIZE], [f32; BLOCK_SIZE])>>,
 }
 
 impl MultitrackFrameProvider for TransportAudioProvider {
+    fn fill_live_input_block(&mut self, live: &mut [[f32; BLOCK_SIZE]; 2]) {
+        if let Some(ref rx) = self.live_rx {
+            if let Ok((l, r)) = rx.try_recv() {
+                live[0] = l;
+                live[1] = r;
+                return;
+            }
+        }
+        live[0].fill(0.0);
+        live[1].fill(0.0);
+    }
+
     fn fill_stage_block(&mut self, stems: &mut [[f32; BLOCK_SIZE]; 32]) {
         for ch in stems.iter_mut() {
             ch.fill(0.0);

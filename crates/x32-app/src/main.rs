@@ -1,4 +1,5 @@
 mod app;
+mod remote;
 mod views;
 mod widgets;
 

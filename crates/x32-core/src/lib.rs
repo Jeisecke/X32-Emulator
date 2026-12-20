@@ -3,6 +3,8 @@ pub mod bus;
 pub mod channel;
 pub mod fx;
 pub mod meters;
+pub mod midi;
+pub mod osc;
 pub mod patchbay;
 pub mod routing;
 pub mod scene;
@@ -22,6 +24,8 @@ pub use fx::{
     ISO_31_BANDS_HZ,
 };
 pub use meters::MeterSnapshot;
+pub use midi::{apply_midi_to_console, MidiMessage, MidiStreamParser};
+pub use osc::{apply_osc_to_console, OscArg, OscMessage};
 pub use patchbay::{
     Cable, CableColor, CableKind, JackId, ListenPoint, MicType, PatchbayState,
 };
@@ -795,5 +799,62 @@ mod tests {
         assert!((live.mix_buses[0].fader - 0.90).abs() < 1e-6); // Bus 1 safe
         assert_eq!(live.fx_rack.slots[2].fx_type, FxType::VintageRoom); // FX 3 safe
         assert!(scene.skip);
+    }
+
+    #[test]
+    fn s16_patchbay_quick_patch_connects_aes50_and_live_mic() {
+        let mut pb = PatchbayState::default();
+        assert_eq!(pb.s16_connected_port(), None);
+
+        pb.quick_patch_with_s16();
+        assert_eq!(pb.s16_connected_port(), Some(0));
+        assert_eq!(pb.source_for_s16_in(0), Some(JackId::StageStemOut(16)));
+        assert_eq!(pb.source_for_s16_in(15), Some(JackId::StageStemOut(31)));
+
+        pb.quick_patch_live_mic();
+        assert_eq!(pb.source_for_local_in(14), Some(JackId::LiveAudioIn(0)));
+        assert_eq!(pb.source_for_local_in(15), Some(JackId::LiveAudioIn(1)));
+    }
+
+    #[test]
+    fn osc_encode_decode_and_apply_query() {
+        let mut console = ConsoleState::default();
+        let msg = OscMessage::new("/ch/03/mix/fader", vec![OscArg::Float(0.625)]);
+        let bytes = msg.encode();
+        assert_eq!(bytes.len() % 4, 0);
+        let decoded = OscMessage::decode(&bytes).expect("decode osc");
+        assert_eq!(decoded, msg);
+
+        let (changed, reply) = apply_osc_to_console(&decoded, &mut console);
+        assert!(changed);
+        assert!(reply.is_none());
+        assert!((console.channels[2].fader - 0.625).abs() < 1e-6);
+
+        let query = OscMessage::new("/ch/03/mix/fader", vec![]);
+        let (q_changed, q_reply) = apply_osc_to_console(&query, &mut console);
+        assert!(!q_changed);
+        assert_eq!(
+            q_reply,
+            Some(OscMessage::new("/ch/03/mix/fader", vec![OscArg::Float(0.625)]))
+        );
+
+        let (_, xinfo) = apply_osc_to_console(&OscMessage::new("/xinfo", vec![]), &mut console);
+        assert!(xinfo.is_some());
+    }
+
+    #[test]
+    fn midi_parser_running_status_and_apply() {
+        let mut parser = MidiStreamParser::default();
+        // Ch 1 (status 0xB0) CC 4 = 127, then running status CC 70 = 64, then Ch 2 (0xB1) CC 4 = 100 (mute)
+        let msgs = parser.push_bytes(&[0xB0, 4, 127, 70, 64, 0xB1, 4, 100]);
+        assert_eq!(msgs.len(), 3);
+
+        let mut console = ConsoleState::default();
+        for m in msgs {
+            assert!(apply_midi_to_console(m, &mut console));
+        }
+        assert!((console.channels[4].fader - 1.0).abs() < 1e-4);
+        assert!((console.main_bus.lr_fader - (64.0 / 127.0)).abs() < 1e-4);
+        assert!(console.channels[4].mute);
     }
 }

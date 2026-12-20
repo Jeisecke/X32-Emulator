@@ -48,6 +48,7 @@ impl CableKind {
 pub enum JackId {
     // Stage / Multitrack source outputs
     StageStemOut(usize), // 0..32
+    LiveAudioIn(usize),  // 0=L, 1=R (Real soundcard / microphone input)
     MultitrackUsbOut,
 
     // X32 Compact Rear Panel Inputs
@@ -55,6 +56,11 @@ pub enum JackId {
     X32AuxIn(usize),   // 0..6 (TRS)
     X32UsbCard,        // USB-B Card port
     X32Aes50(usize),   // 0=A, 1=B
+
+    // Virtual Behringer S16 Digital Stagebox (16 In / 8 Out / AES50 A)
+    S16In(usize),  // 0..16 (XLR Female)
+    S16Out(usize), // 0..8 (XLR Male)
+    S16Aes50A,     // AES50 Cat5e link to X32 AES50 A or B
 
     // X32 Compact Rear Panel Outputs
     X32XlrOut(usize),     // 0..8 (XLR Male)
@@ -72,7 +78,10 @@ impl JackId {
         matches!(
             self,
             Self::StageStemOut(_)
+                | Self::LiveAudioIn(_)
                 | Self::MultitrackUsbOut
+                | Self::S16Out(_)
+                | Self::S16Aes50A
                 | Self::X32XlrOut(_)
                 | Self::X32AuxOut(_)
                 | Self::X32MonitorOut(_)
@@ -86,13 +95,16 @@ impl JackId {
     pub fn cable_kind(self) -> CableKind {
         match self {
             Self::StageStemOut(_)
+            | Self::LiveAudioIn(_)
+            | Self::S16In(_)
+            | Self::S16Out(_)
             | Self::X32LocalIn(_)
             | Self::X32XlrOut(_)
             | Self::MainPaIn(_)
             | Self::SubwooferIn
             | Self::StageWedgeIn(_) => CableKind::Xlr,
             Self::X32AuxIn(_) | Self::X32AuxOut(_) | Self::X32MonitorOut(_) => CableKind::Trs,
-            Self::X32Aes50(_) => CableKind::Aes50Cat5,
+            Self::X32Aes50(_) | Self::S16Aes50A => CableKind::Aes50Cat5,
             Self::MultitrackUsbOut | Self::X32UsbCard => CableKind::Usb,
         }
     }
@@ -100,12 +112,17 @@ impl JackId {
     pub fn label(self) -> String {
         match self {
             Self::StageStemOut(i) => format!("Stage Stem {}", i + 1),
+            Self::LiveAudioIn(0) => "Live Mic/Line L".to_string(),
+            Self::LiveAudioIn(_) => "Live Mic/Line R".to_string(),
             Self::MultitrackUsbOut => "PC Multitrack USB".to_string(),
             Self::X32LocalIn(i) => format!("X32 Local In {}", i + 1),
             Self::X32AuxIn(i) => format!("X32 Aux In {}", i + 1),
             Self::X32UsbCard => "X32 X-USB Card".to_string(),
             Self::X32Aes50(0) => "X32 AES50 A".to_string(),
             Self::X32Aes50(_) => "X32 AES50 B".to_string(),
+            Self::S16In(i) => format!("S16 In {}", i + 1),
+            Self::S16Out(i) => format!("S16 Out {}", i + 1),
+            Self::S16Aes50A => "S16 AES50 A".to_string(),
             Self::X32XlrOut(i) => format!("X32 XLR Out {}", i + 1),
             Self::X32AuxOut(i) => format!("X32 Aux Out {}", i + 1),
             Self::X32MonitorOut(0) => "X32 Monitor L".to_string(),
@@ -298,6 +315,48 @@ impl PatchbayState {
             Some(JackId::StageStemOut(stem_idx)) => Some(stem_idx),
             _ => None,
         }
+    }
+
+    /// Returns the raw source jack connected to `X32LocalIn(local_idx)`.
+    pub fn source_for_local_in(&self, local_idx: usize) -> Option<JackId> {
+        self.source_for_input(JackId::X32LocalIn(local_idx))
+    }
+
+    /// Returns the raw source jack connected to `S16In(s16_idx)`.
+    pub fn source_for_s16_in(&self, s16_idx: usize) -> Option<JackId> {
+        self.source_for_input(JackId::S16In(s16_idx))
+    }
+
+    /// Returns which X32 AES50 port (`Some(0)` = A, `Some(1)` = B) the S16 Stagebox is linked to.
+    pub fn s16_connected_port(&self) -> Option<usize> {
+        if self.source_for_input(JackId::X32Aes50(0)) == Some(JackId::S16Aes50A) {
+            Some(0)
+        } else if self.source_for_input(JackId::X32Aes50(1)) == Some(JackId::S16Aes50A) {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
+    /// Standard 16-channel setup plus S16 Stagebox (Stage Stems 17..32 -> S16 In 1..16 -> AES50 A).
+    pub fn quick_patch_with_s16(&mut self) {
+        self.quick_patch_default();
+        for i in 0..16 {
+            let color = match i % 4 {
+                0 => CableColor::Green,
+                1 => CableColor::Yellow,
+                2 => CableColor::Blue,
+                _ => CableColor::Black,
+            };
+            let _ = self.connect(JackId::StageStemOut(16 + i), JackId::S16In(i), color);
+        }
+        let _ = self.connect(JackId::S16Aes50A, JackId::X32Aes50(0), CableColor::Orange);
+    }
+
+    /// Patches the live soundcard/microphone stereo input into X32 Local In 15 & 16.
+    pub fn quick_patch_live_mic(&mut self) {
+        let _ = self.connect(JackId::LiveAudioIn(0), JackId::X32LocalIn(14), CableColor::Green);
+        let _ = self.connect(JackId::LiveAudioIn(1), JackId::X32LocalIn(15), CableColor::Green);
     }
 
     /// Resolves which `StageStemOut(idx)` feeds `X32AuxIn(aux_idx)`, if any.

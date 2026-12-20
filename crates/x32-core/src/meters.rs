@@ -50,6 +50,8 @@ pub struct MeterSnapshot {
 
     /// Stage stem raw input levels in dBFS
     pub stage_stem_db: [f32; 32],
+    /// Live audio interface / microphone L/R input levels in dBFS
+    pub live_in_db: [f32; 2],
 
     /// 31-band ISO Real-Time Analyzer spectrum in dBFS (-90..0)
     pub rta_bins_db: [f32; 31],
@@ -97,6 +99,7 @@ impl Default for MeterSnapshot {
             sub_db: -120.0,
             wedge_db: [-120.0; 4],
             stage_stem_db: [-120.0; 32],
+            live_in_db: [-120.0; 2],
             rta_bins_db: [-90.0; 31],
             fx_in_db: [[-120.0; 2]; 8],
             fx_out_db: [[-120.0; 2]; 8],

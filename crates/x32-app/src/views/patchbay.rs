@@ -4,7 +4,10 @@ use egui::{
     epaint::CubicBezierShape, Color32, ComboBox, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
     Ui, UiBuilder, Vec2,
 };
-use x32_core::{CableColor, CableKind, JackId, ListenPoint, MeterSnapshot, MicType, PatchbayState};
+use x32_core::{
+    CableColor, CableKind, ConsoleState, InputBlockSource, JackId, ListenPoint, MeterSnapshot,
+    MicType, PatchbayState,
+};
 
 use crate::widgets::x32_compact_bar;
 
@@ -37,13 +40,16 @@ impl Default for PatchbayUiState {
 }
 
 /// Renders the non-piling, truly resizable Virtual Patchbay (Visual Cables or Compact Patch Matrix).
+/// Returns `(patchbay_changed, console_changed)`.
 pub fn render_patchbay_view(
     ui: &mut Ui,
+    console: &mut ConsoleState,
     patchbay: &mut PatchbayState,
     meters: &MeterSnapshot,
     ui_state: &mut PatchbayUiState,
-) -> bool {
+) -> (bool, bool) {
     let mut changed = false;
+    let mut console_changed = false;
     let avail_w = (ui.available_width() - 8.0).max(240.0);
 
     // Toolbar
@@ -93,6 +99,20 @@ pub fn render_patchbay_view(
             ui_state.last_error = None;
             ui_state.selected_jack = None;
             changed = true;
+        }
+        if ui
+            .button("32-Ch + S16 Stagebox Patch")
+            .on_hover_text("Patcht Stems 1-16 -> Local In 1-16, Stems 17-32 -> S16 In 1-16, S16 AES50 A -> X32 AES50 A und routet Kanäle 17-32 auf AES50 A")
+            .clicked()
+        {
+            patchbay.quick_patch_with_s16();
+            console.routing.input_blocks[2] = InputBlockSource::Aes50A1_8;
+            console.routing.input_blocks[3] = InputBlockSource::Aes50A9_16;
+            ui_state.show_stems_17_32 = true;
+            ui_state.last_error = None;
+            ui_state.selected_jack = None;
+            changed = true;
+            console_changed = true;
         }
         if ui.button("Alle Kabel ziehen").clicked() {
             patchbay.disconnect_all();
@@ -151,7 +171,7 @@ pub fn render_patchbay_view(
         }
     }
 
-    changed
+    (changed, console_changed)
 }
 
 fn render_compact_matrix(
@@ -182,29 +202,53 @@ fn render_compact_matrix(
                         );
                         ui.add_space(4.0);
                         for local_idx in 0..16 {
-                            let cur_stem = patchbay.stage_stem_for_local_in(local_idx);
+                            let cur_src = patchbay.source_for_local_in(local_idx);
+                            let cur_stem = match cur_src {
+                                Some(JackId::StageStemOut(s)) => Some(s),
+                                _ => None,
+                            };
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format!("In {:02}", local_idx + 1))
                                         .monospace()
                                         .size(10.5),
                                 );
-                                let cur_label = match cur_stem {
-                                    Some(s) => {
+                                let cur_label = match cur_src {
+                                    Some(JackId::StageStemOut(s)) => {
                                         format!("{:02}: {}", s + 1, patchbay.stage_stem_labels[s])
                                     }
-                                    None => "(Offen)".to_string(),
+                                    Some(JackId::LiveAudioIn(0)) => "Live Mic/Line L".to_string(),
+                                    Some(JackId::LiveAudioIn(1)) => "Live Mic/Line R".to_string(),
+                                    _ => "(Offen)".to_string(),
                                 };
                                 ComboBox::from_id_salt(("mat_local", local_idx))
                                     .width((col_w - 150.0).max(95.0))
                                     .selected_text(cur_label)
                                     .show_ui(ui, |ui| {
                                         if ui
-                                            .selectable_label(cur_stem.is_none(), "(Offen)")
+                                            .selectable_label(cur_src.is_none(), "(Offen)")
                                             .clicked()
                                         {
                                             patchbay.disconnect_jack(JackId::X32LocalIn(local_idx));
                                             changed = true;
+                                        }
+                                        for (live_ch, live_lbl) in
+                                            [(0, "Live Mic/Line L"), (1, "Live Mic/Line R")]
+                                        {
+                                            if ui
+                                                .selectable_label(
+                                                    cur_src == Some(JackId::LiveAudioIn(live_ch)),
+                                                    live_lbl,
+                                                )
+                                                .clicked()
+                                            {
+                                                let _ = patchbay.connect(
+                                                    JackId::LiveAudioIn(live_ch),
+                                                    JackId::X32LocalIn(local_idx),
+                                                    CableColor::Green,
+                                                );
+                                                changed = true;
+                                            }
                                         }
                                         for s in 0..32 {
                                             let lbl = format!(
@@ -391,6 +435,68 @@ fn render_compact_matrix(
                             }
                             changed = true;
                         }
+
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.label(
+                            RichText::new("BEHRINGER S16 STAGEBOX (AES50 & IN 1-16)")
+                                .strong()
+                                .color(Color32::from_rgb(245, 175, 65)),
+                        );
+                        let s16_port = patchbay.s16_connected_port();
+                        let port_lbl = match s16_port {
+                            Some(0) => "Verbunden: X32 AES50 A",
+                            Some(_) => "Verbunden: X32 AES50 B",
+                            None => "Aus (Kein AES50 Cat5e)",
+                        };
+                        ComboBox::from_id_salt("mat_s16_aes50")
+                            .width((col_w - 40.0).max(150.0))
+                            .selected_text(port_lbl)
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(s16_port.is_none(), "Aus (Kein AES50 Cat5e)").clicked() {
+                                    patchbay.disconnect_jack(JackId::S16Aes50A);
+                                    changed = true;
+                                }
+                                if ui.selectable_label(s16_port == Some(0), "Verbunden: X32 AES50 A").clicked() {
+                                    let _ = patchbay.connect(JackId::S16Aes50A, JackId::X32Aes50(0), CableColor::Orange);
+                                    changed = true;
+                                }
+                                if ui.selectable_label(s16_port == Some(1), "Verbunden: X32 AES50 B").clicked() {
+                                    let _ = patchbay.connect(JackId::S16Aes50A, JackId::X32Aes50(1), CableColor::Orange);
+                                    changed = true;
+                                }
+                            });
+
+                        for s16_idx in 0..16 {
+                            let cur_src = patchbay.source_for_s16_in(s16_idx);
+                            let cur_lbl = match cur_src {
+                                Some(JackId::StageStemOut(s)) => {
+                                    format!("{:02}: {}", s + 1, patchbay.stage_stem_labels[s])
+                                }
+                                Some(JackId::LiveAudioIn(0)) => "Live Mic/Line L".to_string(),
+                                Some(JackId::LiveAudioIn(1)) => "Live Mic/Line R".to_string(),
+                                _ => "(Offen)".to_string(),
+                            };
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("S16 {:02}", s16_idx + 1)).monospace().size(10.0));
+                                ComboBox::from_id_salt(("mat_s16_in", s16_idx))
+                                    .width((col_w - 130.0).max(95.0))
+                                    .selected_text(cur_lbl)
+                                    .show_ui(ui, |ui| {
+                                        if ui.selectable_label(cur_src.is_none(), "(Offen)").clicked() {
+                                            patchbay.disconnect_jack(JackId::S16In(s16_idx));
+                                            changed = true;
+                                        }
+                                        for s in 0..32 {
+                                            let lbl = format!("{:02}: {}", s + 1, patchbay.stage_stem_labels[s]);
+                                            if ui.selectable_label(cur_src == Some(JackId::StageStemOut(s)), lbl).clicked() {
+                                                let _ = patchbay.connect(JackId::StageStemOut(s), JackId::S16In(s16_idx), CableColor::Green);
+                                                changed = true;
+                                            }
+                                        }
+                                    });
+                            });
+                        }
                     });
             });
         });
@@ -481,6 +587,31 @@ fn render_visual_cables(
                     }
                     ui.add_space(3.0);
                 }
+
+                // Live Audio Interface / Microphone Stereo Row
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("LIVE SOUNDKARTE / MIKROFON-IN:")
+                            .size(9.5)
+                            .strong()
+                            .color(Color32::from_rgb(95, 225, 145)),
+                    );
+                    for (ch, lbl) in [(0, "Live Mic/Line L"), (1, "Live Mic/Line R")] {
+                        draw_jack(
+                            ui,
+                            JackId::LiveAudioIn(ch),
+                            meters.live_in_db[ch],
+                            patchbay,
+                            ui_state,
+                            &mut jack_positions,
+                            &mut hovered_jack,
+                            &mut changed,
+                        );
+                        ui.label(RichText::new(lbl).size(9.5));
+                        ui.add_space(10.0);
+                    }
+                });
             });
 
             ui.add_space(16.0);
@@ -617,6 +748,116 @@ fn render_visual_cables(
                         });
                     });
                 }
+            });
+
+            ui.add_space(14.0);
+
+            // 2b) BEHRINGER S16 DIGITAL STAGEBOX (16 IN / 8 OUT / AES50 A)
+            let s16_port = patchbay.s16_connected_port();
+            draw_panel_box(ui, panel_w, Color32::from_rgb(22, 26, 32), Color32::from_rgb(220, 145, 45), |ui, inner_w| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("BEHRINGER S16 DIGITAL STAGEBOX (16 IN / 8 OUT / AES50)")
+                            .strong()
+                            .size(11.0)
+                            .color(Color32::from_rgb(245, 175, 65)),
+                    );
+                    let link_txt = match s16_port {
+                        Some(0) => "● AES50 A SYNCED",
+                        Some(_) => "● AES50 B SYNCED",
+                        None => "○ KEIN AES50 LINK",
+                    };
+                    let link_col = if s16_port.is_some() {
+                        Color32::from_rgb(80, 235, 130)
+                    } else {
+                        Color32::from_rgb(225, 100, 90)
+                    };
+                    ui.label(RichText::new(link_txt).strong().size(9.5).color(link_col));
+                });
+                ui.add_space(3.0);
+
+                // S16 In 1..16 (16 columns)
+                let s1_h = 44.0;
+                let (s1_rect, _) = ui.allocate_exact_size(Vec2::new(inner_w, s1_h), Sense::hover());
+                let c16_w = inner_w / 16.0;
+                for i in 0..16 {
+                    let c_rect = Rect::from_min_size(
+                        Pos2::new(s1_rect.left() + i as f32 * c16_w, s1_rect.top()),
+                        Vec2::new(c16_w, s1_h),
+                    );
+                    ui.scope_builder(UiBuilder::new().max_rect(c_rect), |ui| {
+                        ui.set_clip_rect(c_rect);
+                        ui.vertical_centered(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            let db = if s16_port.is_some() {
+                                meters.ch_pre_db[16 + i]
+                            } else {
+                                -120.0
+                            };
+                            draw_jack(
+                                ui,
+                                JackId::S16In(i),
+                                db,
+                                patchbay,
+                                ui_state,
+                                &mut jack_positions,
+                                &mut hovered_jack,
+                                &mut changed,
+                            );
+                            ui.label(RichText::new(format!("S{}", i + 1)).size(8.5));
+                        });
+                    });
+                }
+
+                ui.add_space(3.0);
+                // S16 Out 1..8 + S16 AES50 A (9 columns)
+                let s2_h = 44.0;
+                let (s2_rect, _) = ui.allocate_exact_size(Vec2::new(inner_w, s2_h), Sense::hover());
+                let c9_w = inner_w / 9.0;
+                for i in 0..8 {
+                    let c_rect = Rect::from_min_size(
+                        Pos2::new(s2_rect.left() + i as f32 * c9_w, s2_rect.top()),
+                        Vec2::new(c9_w, s2_h),
+                    );
+                    ui.scope_builder(UiBuilder::new().max_rect(c_rect), |ui| {
+                        ui.set_clip_rect(c_rect);
+                        ui.vertical_centered(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            draw_jack(
+                                ui,
+                                JackId::S16Out(i),
+                                -30.0,
+                                patchbay,
+                                ui_state,
+                                &mut jack_positions,
+                                &mut hovered_jack,
+                                &mut changed,
+                            );
+                            ui.label(RichText::new(format!("S16 Out{}", i + 1)).size(8.0));
+                        });
+                    });
+                }
+                let aes_rect = Rect::from_min_size(
+                    Pos2::new(s2_rect.left() + 8.0 * c9_w, s2_rect.top()),
+                    Vec2::new(c9_w, s2_h),
+                );
+                ui.scope_builder(UiBuilder::new().max_rect(aes_rect), |ui| {
+                    ui.set_clip_rect(aes_rect);
+                    ui.vertical_centered(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        draw_jack(
+                            ui,
+                            JackId::S16Aes50A,
+                            if s16_port.is_some() { -12.0 } else { -120.0 },
+                            patchbay,
+                            ui_state,
+                            &mut jack_positions,
+                            &mut hovered_jack,
+                            &mut changed,
+                        );
+                        ui.label(RichText::new("S16 AES50").size(8.0).color(Color32::from_rgb(245, 175, 65)));
+                    });
+                });
             });
 
             ui.add_space(16.0);

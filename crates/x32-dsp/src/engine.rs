@@ -20,6 +20,10 @@ pub const BLOCK_SIZE: usize = 128;
 /// Trait implemented by the multitrack transport (or synthetic test sources) to supply up to 32 stage stem channels per block.
 pub trait MultitrackFrameProvider: Send + 'static {
     fn fill_stage_block(&mut self, stems: &mut [[f32; BLOCK_SIZE]; 32]);
+    fn fill_live_input_block(&mut self, live: &mut [[f32; BLOCK_SIZE]; 2]) {
+        live[0].fill(0.0);
+        live[1].fill(0.0);
+    }
 }
 
 /// Empty source returning silence.
@@ -177,7 +181,7 @@ pub struct DspEngine {
     usb_connected: bool,
     local_in_stem: [Option<usize>; 16],
     aux_in_stem: [Option<usize>; 6],
-    ch_input_stem: [Option<usize>; 32],
+    ch_input_src: [Option<JackId>; 32],
     aux_input_stem: [Option<usize>; 8],
     pa_l_src: Option<JackId>,
     pa_r_src: Option<JackId>,
@@ -193,6 +197,7 @@ pub struct DspEngine {
 
     // Pre-allocated heap scratch buffers (zero heap allocations in audio callback; keeps struct small on stack)
     stage_stems: Box<[[f32; BLOCK_SIZE]; 32]>,
+    live_in: [[f32; BLOCK_SIZE]; 2],
     ch_post_buf: Box<[[f32; BLOCK_SIZE]; 32]>,
     bus_buf: Box<[[f32; BLOCK_SIZE]; 16]>,
     prev_bus_buf: Box<[[f32; BLOCK_SIZE]; 16]>,
@@ -268,7 +273,7 @@ impl DspEngine {
             usb_connected: false,
             local_in_stem: [None; 16],
             aux_in_stem: [None; 6],
-            ch_input_stem: [None; 32],
+            ch_input_src: [None; 32],
             aux_input_stem: [None; 8],
             pa_l_src: None,
             pa_r_src: None,
@@ -280,6 +285,7 @@ impl DspEngine {
             matrix_silent_blocks: [0; 6],
             fx_silent_blocks: [0; 4],
             stage_stems: box_zero_buf::<32>(),
+            live_in: [[0.0; BLOCK_SIZE]; 2],
             ch_post_buf: box_zero_buf::<32>(),
             bus_buf: box_zero_buf::<16>(),
             prev_bus_buf: box_zero_buf::<16>(),
@@ -368,22 +374,46 @@ impl DspEngine {
             let src = self.console.routing.input_blocks[block_idx];
             let phantom_on = self.console.channels[ch_idx].preamp.phantom_48v;
 
-            let local_resolved = |local_idx: usize| -> Option<usize> {
-                let stem_idx = self.local_in_stem[local_idx]?;
-                if self.patchbay.stage_mic_types[stem_idx] == MicType::Condenser48V && !phantom_on {
+            let local_resolved = |local_idx: usize| -> Option<JackId> {
+                match self.patchbay.source_for_local_in(local_idx)? {
+                    JackId::StageStemOut(stem_idx) if stem_idx < 32 => {
+                        if self.patchbay.stage_mic_types[stem_idx] == MicType::Condenser48V
+                            && !phantom_on
+                        {
+                            return None;
+                        }
+                        Some(JackId::StageStemOut(stem_idx))
+                    }
+                    JackId::LiveAudioIn(ch) if ch < 2 => Some(JackId::LiveAudioIn(ch)),
+                    _ => None,
+                }
+            };
+            let s16_resolved = |port: usize, s16_idx: usize| -> Option<JackId> {
+                if self.patchbay.s16_connected_port() != Some(port) {
                     return None;
                 }
-                Some(stem_idx)
+                match self.patchbay.source_for_s16_in(s16_idx)? {
+                    JackId::StageStemOut(stem_idx) if stem_idx < 32 => {
+                        if self.patchbay.stage_mic_types[stem_idx] == MicType::Condenser48V
+                            && !phantom_on
+                        {
+                            return None;
+                        }
+                        Some(JackId::StageStemOut(stem_idx))
+                    }
+                    JackId::LiveAudioIn(ch) if ch < 2 => Some(JackId::LiveAudioIn(ch)),
+                    _ => None,
+                }
             };
-            let card_resolved = |card_idx: usize| -> Option<usize> {
+            let card_resolved = |card_idx: usize| -> Option<JackId> {
                 if self.usb_connected && card_idx < 32 {
-                    Some(card_idx)
+                    Some(JackId::StageStemOut(card_idx))
                 } else {
                     None
                 }
             };
 
-            self.ch_input_stem[ch_idx] = match src {
+            self.ch_input_src[ch_idx] = match src {
                 InputBlockSource::Local1_8 => local_resolved(offset),
                 InputBlockSource::Local9_16 => local_resolved(8 + offset),
                 InputBlockSource::Local17_24 | InputBlockSource::Local25_32 => None,
@@ -391,12 +421,12 @@ impl DspEngine {
                 InputBlockSource::Card9_16 => card_resolved(8 + offset),
                 InputBlockSource::Card17_24 => card_resolved(16 + offset),
                 InputBlockSource::Card25_32 => card_resolved(24 + offset),
-                InputBlockSource::Aes50A1_8
-                | InputBlockSource::Aes50A9_16
-                | InputBlockSource::Aes50A17_24
+                InputBlockSource::Aes50A1_8 => s16_resolved(0, offset),
+                InputBlockSource::Aes50A9_16 => s16_resolved(0, 8 + offset),
+                InputBlockSource::Aes50B1_8 => s16_resolved(1, offset),
+                InputBlockSource::Aes50B9_16 => s16_resolved(1, 8 + offset),
+                InputBlockSource::Aes50A17_24
                 | InputBlockSource::Aes50A25_32
-                | InputBlockSource::Aes50B1_8
-                | InputBlockSource::Aes50B9_16
                 | InputBlockSource::Aes50B17_24
                 | InputBlockSource::Aes50B25_32 => None,
             };
@@ -489,6 +519,107 @@ impl DspEngine {
         ((x as i32) as f32) / (i32::MAX as f32)
     }
 
+    /// Resolves a patched source jack (Stage Stem or Live Audio Input) with +48V check.
+    fn resolve_source_jack(&self, jack: Option<JackId>, phantom_on: bool, s: usize) -> f32 {
+        match jack {
+            Some(JackId::StageStemOut(stem_idx)) if stem_idx < 32 => {
+                if self.patchbay.stage_mic_types[stem_idx] == MicType::Condenser48V && !phantom_on {
+                    return 0.0;
+                }
+                self.stage_stems[stem_idx][s]
+            }
+            Some(JackId::LiveAudioIn(ch)) if ch < 2 => self.live_in[ch][s],
+            _ => 0.0,
+        }
+    }
+
+    /// Resolves raw physical sample for input channel `ch_idx` at sample `s` according to Patchbay + X32 Routing.
+    #[allow(dead_code)]
+    fn resolve_channel_input(&self, ch_idx: usize, s: usize) -> f32 {
+        let block_idx = ch_idx / 8;
+        let offset = ch_idx % 8;
+        let src = self.console.routing.input_blocks[block_idx];
+        let phantom_on = self.console.channels[ch_idx].preamp.phantom_48v;
+
+        let local_sample = |local_idx: usize| -> f32 {
+            self.resolve_source_jack(self.patchbay.source_for_local_in(local_idx), phantom_on, s)
+        };
+
+        let s16_sample = |port: usize, s16_idx: usize| -> f32 {
+            if self.patchbay.s16_connected_port() == Some(port) {
+                self.resolve_source_jack(self.patchbay.source_for_s16_in(s16_idx), phantom_on, s)
+            } else {
+                0.0
+            }
+        };
+
+        let card_sample = |card_idx: usize| -> f32 {
+            if self.patchbay.is_usb_connected() && card_idx < 32 {
+                self.stage_stems[card_idx][s]
+            } else {
+                0.0
+            }
+        };
+
+        match src {
+            InputBlockSource::Local1_8 => local_sample(offset),
+            InputBlockSource::Local9_16 => local_sample(8 + offset),
+            InputBlockSource::Local17_24 | InputBlockSource::Local25_32 => 0.0, // X32 Compact has 16 local preamps
+            InputBlockSource::Card1_8 => card_sample(offset),
+            InputBlockSource::Card9_16 => card_sample(8 + offset),
+            InputBlockSource::Card17_24 => card_sample(16 + offset),
+            InputBlockSource::Card25_32 => card_sample(24 + offset),
+            InputBlockSource::Aes50A1_8 => s16_sample(0, offset),
+            InputBlockSource::Aes50A9_16 => s16_sample(0, 8 + offset),
+            InputBlockSource::Aes50B1_8 => s16_sample(1, offset),
+            InputBlockSource::Aes50B9_16 => s16_sample(1, 8 + offset),
+            InputBlockSource::Aes50A17_24
+            | InputBlockSource::Aes50A25_32
+            | InputBlockSource::Aes50B17_24
+            | InputBlockSource::Aes50B25_32 => 0.0,
+        }
+    }
+
+    #[allow(dead_code)]
+    fn resolve_aux_input(&self, aux_idx: usize, s: usize) -> f32 {
+        match self.console.routing.aux_in_remap {
+            AuxInRemap::AuxIns => {
+                if aux_idx < 6 {
+                    if let Some(stem_idx) = self.patchbay.stage_stem_for_aux_in(aux_idx) {
+                        return self.stage_stems[stem_idx][s];
+                    }
+                } else if self.patchbay.is_usb_connected() {
+                    // USB L/R playback falls back to stems 0/1 when USB connected
+                    return self.stage_stems[aux_idx - 6][s];
+                }
+                0.0
+            }
+            AuxInRemap::Local1_2 | AuxInRemap::Local1_4 | AuxInRemap::Local1_6 => {
+                let limit = match self.console.routing.aux_in_remap {
+                    AuxInRemap::Local1_2 => 2,
+                    AuxInRemap::Local1_4 => 4,
+                    _ => 6,
+                };
+                if aux_idx < limit {
+                    if let Some(stem_idx) = self.patchbay.stage_stem_for_local_in(aux_idx) {
+                        return self.stage_stems[stem_idx][s];
+                    }
+                }
+                0.0
+            }
+            AuxInRemap::Card1_2 | AuxInRemap::Card1_4 | AuxInRemap::Card1_6 => {
+                let limit = match self.console.routing.aux_in_remap {
+                    AuxInRemap::Card1_2 => 2,
+                    AuxInRemap::Card1_4 => 4,
+                    _ => 6,
+                };
+                if aux_idx < limit && self.patchbay.is_usb_connected() {
+                    return self.stage_stems[aux_idx][s];
+                }
+                0.0
+            }
+        }
+    }
     /// Processes a full stereo output block (`out_l`, `out_r` of length `BLOCK_SIZE`).
     pub fn process_block(
         &mut self,
@@ -501,6 +632,13 @@ impl DspEngine {
             self.rebuild_routing_cache();
         }
         provider.fill_stage_block(&mut self.stage_stems);
+        provider.fill_live_input_block(&mut self.live_in);
+
+        let mut live_peak = [0.0_f32; 2];
+        for s in 0..BLOCK_SIZE {
+            live_peak[0] = live_peak[0].max(self.live_in[0][s].abs());
+            live_peak[1] = live_peak[1].max(self.live_in[1][s].abs());
+        }
 
         // Clear accumulators
         for b in self.bus_buf.iter_mut() {
@@ -558,8 +696,12 @@ impl DspEngine {
 
         // 1) Process 32 Input Channels (channel-major for L1 cache locality & block-level hoisting)
         for ch_idx in 0..32 {
-            let stem_opt = self.ch_input_stem[ch_idx];
-            let has_input = stem_opt.is_some_and(|st| stem_active[st]);
+            let src_opt = self.ch_input_src[ch_idx];
+            let has_input = match src_opt {
+                Some(JackId::StageStemOut(st)) => stem_active[st],
+                Some(JackId::LiveAudioIn(ch)) => live_peak[ch] > 1e-7,
+                _ => false,
+            };
             let ch = &self.console.channels[ch_idx];
 
             let is_rta_selected = self.console.rta_follow_selected
@@ -692,9 +834,10 @@ impl DspEngine {
                 let raw = if has_override {
                     self.resolve_override_sample(src_override, s)
                 } else {
-                    match stem_opt {
-                        Some(st) => self.stage_stems[st][s],
-                        None => 0.0,
+                    match src_opt {
+                        Some(JackId::StageStemOut(st)) => self.stage_stems[st][s],
+                        Some(JackId::LiveAudioIn(ch)) => self.live_in[ch][s],
+                        _ => 0.0,
                     }
                 };
                 let mut x = raw * gain_lin;
@@ -1780,11 +1923,12 @@ impl DspEngine {
             2.0 * PI * self.patchbay.feedback_sim_freq_hz.clamp(100.0, 12000.0) / self.sample_rate;
         let listen_point = self.patchbay.listen_point;
         let master_gain = self.master_output_gain;
-
+        let s16_linked = self.patchbay.s16_connected_port().is_some();
         for s in 0..BLOCK_SIZE {
             let read_jack = |jack_opt: Option<JackId>| -> f32 {
                 match jack_opt {
                     Some(JackId::X32XlrOut(idx)) if idx < 8 => self.xlr_out_buf[idx][s],
+                    Some(JackId::S16Out(idx)) if idx < 8 && s16_linked => self.out16_buf[idx][s],
                     Some(JackId::X32MonitorOut(0)) => self.solo_l_buf[s],
                     Some(JackId::X32MonitorOut(1)) => self.solo_r_buf[s],
                     _ => 0.0,
@@ -1836,6 +1980,8 @@ impl DspEngine {
         for i in 0..8 {
             update_meter_db(&mut self.meters.aux_db[i], aux_peak[i]);
         }
+        update_meter_db(&mut self.meters.live_in_db[0], live_peak[0]);
+        update_meter_db(&mut self.meters.live_in_db[1], live_peak[1]);
         for i in 0..4 {
             update_meter_db(&mut self.meters.fx_rtn_db[i][0], fx_rtn_peak[i][0]);
             update_meter_db(&mut self.meters.fx_rtn_db[i][1], fx_rtn_peak[i][1]);
